@@ -71,6 +71,7 @@ export default function App() {
   const [colors, setColors] = useState<Picked[]>(loadColors);
   const [snip, setSnip] = useState<Snip | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [voice, setVoice] = useState<string | null>(null); // "Listening…" while the voice key is held
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const timer = useTimer(visible);
@@ -135,6 +136,16 @@ export default function App() {
         flash(on ? "Coffee on" : "Coffee off");
       }
     });
+    // Push-to-talk (Rust): listening states, then what it did.
+    const unVoice = listen<{ state: string; text: string | null }>("voice", (e) => {
+      const { state, text } = e.payload;
+      if (state === "loading") setVoice("Getting ready…");
+      else if (state === "listening") setVoice(text || "Listening…");
+      else {
+        setVoice(null);
+        if (text) flash(text);
+      }
+    });
     const unSnip = listen<Snip>("snip-saved", (e) => {
       setSnip(e.payload);
       flash("Snip copied");
@@ -148,6 +159,7 @@ export default function App() {
       unPick.then((f) => f());
       unSnip.then((f) => f());
       unCmd.then((f) => f());
+      unVoice.then((f) => f());
       window.removeEventListener("contextmenu", noMenu);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKey);
@@ -245,6 +257,7 @@ export default function App() {
           media={media}
           shelfCount={shelf.length}
           toast={toast}
+          voice={voice}
           power={power}
           now={now}
         />
@@ -268,6 +281,7 @@ function Status({
   media,
   shelfCount,
   toast,
+  voice,
   power,
   now,
 }: {
@@ -276,6 +290,7 @@ function Status({
   media: Media | null;
   shelfCount: number;
   toast: string | null;
+  voice: string | null;
   power: Power | null;
   now: Date;
 }) {
@@ -284,8 +299,9 @@ function Status({
   if (s.status === "running" || s.status === "paused") right = format(remainingOf(s));
   if (s.status === "done") right = "Time's up";
   if (toast) right = toast;
+  if (voice) right = voice;
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
-  const showBattery = power?.hasBattery && !toast; // a toast borrows the battery's spot for a moment
+  const showBattery = power?.hasBattery && !toast && !voice; // a toast borrows the battery's spot for a moment
   return (
     <div className="status">
       <span className="pill-clock">{time}</span>
@@ -305,8 +321,12 @@ function Status({
       </span>
       <span className="pill-right">
         <span className={`strip-time${s.status === "paused" ? " paused" : ""}${s.status === "done" ? " done" : ""}`}>
-          {s.pomodoro && s.status !== "idle" && s.status !== "done" && <span className={`phase ${s.phase}`} aria-hidden />}
-          {right}
+          {voice ? (
+            <span className="mic-dot" aria-hidden />
+          ) : (
+            s.pomodoro && s.status !== "idle" && s.status !== "done" && <span className={`phase ${s.phase}`} aria-hidden />
+          )}
+          {right && <span className="strip-text">{right}</span>}
         </span>
         {showBattery && (
           <span

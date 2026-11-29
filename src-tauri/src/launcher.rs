@@ -240,6 +240,10 @@ pub struct HotkeyInfo {
     ok: bool,
 }
 
+pub(crate) fn current_hotkey_label() -> String {
+    HOTKEY.lock().unwrap().2.clone()
+}
+
 /// Current hotkey, and false if another app already owns it.
 #[tauri::command]
 pub fn launcher_hotkey() -> HotkeyInfo {
@@ -323,8 +327,8 @@ pub(crate) fn sta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 #[derive(Clone, Serialize)]
 pub struct App {
-    id: String, // parsing name inside shell:AppsFolder (AUMID or path)
-    name: String,
+    pub(crate) id: String, // parsing name inside shell:AppsFolder (AUMID or path)
+    pub(crate) name: String,
 }
 
 static APPS: OnceLock<Mutex<Option<(Instant, Vec<App>)>>> = OnceLock::new();
@@ -366,6 +370,11 @@ unsafe fn take_pwstr(p: PWSTR) -> String {
 
 #[tauri::command]
 pub async fn launcher_apps() -> Vec<App> {
+    apps()
+}
+
+/// Start-menu apps, cached for APPS_TTL.
+pub(crate) fn apps() -> Vec<App> {
     let cache = APPS.get_or_init(|| Mutex::new(None));
     if let Some((at, list)) = cache.lock().unwrap().as_ref() {
         if at.elapsed() < APPS_TTL {
@@ -389,6 +398,10 @@ fn apps_item_pidl(id: &str) -> Option<*mut ITEMIDLIST> {
 /// Launch an app (optionally elevated, which shows the normal UAC prompt).
 #[tauri::command]
 pub async fn launcher_open_app(id: String, admin: bool) -> Result<(), String> {
+    open_app(id, admin)
+}
+
+pub(crate) fn open_app(id: String, admin: bool) -> Result<(), String> {
     sta(move || unsafe {
         let pidl = apps_item_pidl(&id).ok_or("app not found")?;
         let mut info = SHELLEXECUTEINFOW {

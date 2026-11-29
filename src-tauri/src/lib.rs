@@ -10,6 +10,7 @@ mod qs;
 mod settings;
 mod shelf;
 mod tools;
+mod voice;
 mod wallpaper;
 mod watcher;
 
@@ -124,7 +125,9 @@ pub fn run() {
             bar::bar_preview_hide,
             qs::qs_state,
             qs::qs_set_radio,
-            qs::qs_set_brightness
+            qs::qs_set_brightness,
+            voice::voice_options,
+            voice::voice_set_options
         ])
         .setup(|app| {
             settings::init(app.handle());
@@ -137,6 +140,7 @@ pub fn run() {
             watcher::start(app.handle().clone());
             wallpaper::init(app.handle());
             bar::init(app.handle());
+            voice::init(app.handle());
             tray(app.handle())?;
             Ok(())
         })

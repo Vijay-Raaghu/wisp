@@ -776,3 +776,30 @@ ul {
 .strip-time:empty {
   display: none;
 }
+
+/* Push-to-talk: a red dot that breathes only while the mic is open */
+.mic-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff5a4f;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mic-dot {
+    animation: mic-breathe 900ms ease-in-out infinite alternate;
+  }
+}
+@keyframes mic-breathe {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.35;
+  }
+}
+.strip-text {
+  max-width: 172px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
