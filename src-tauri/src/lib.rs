@@ -6,6 +6,7 @@ mod media;
 mod notch;
 mod notes;
 mod power;
+mod qs;
 mod settings;
 mod shelf;
 mod tools;
@@ -116,7 +117,13 @@ pub fn run() {
             bar::bar_status,
             bar::bar_volume,
             bar::bar_quick_settings,
-            bar::bar_taskbar_pins
+            bar::bar_taskbar_pins,
+            bar::bar_set_volume,
+            bar::bar_preview_show,
+            bar::bar_preview_hide,
+            qs::qs_state,
+            qs::qs_set_radio,
+            qs::qs_set_brightness
         ])
         .setup(|app| {
             settings::init(app.handle());

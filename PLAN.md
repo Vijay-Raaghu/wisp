@@ -150,8 +150,8 @@ Spotlight/Raycast-style single box that does many things. Own design and code.
 The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pays off on 30/60 fps wallpapers, which is why 20 fps stays the default.
 
 ### Phase 4 — Start menu + taskbar polish
-- [ ] Custom Start menu with app groups the user defines (part 1: Start panel with pins, all apps A–Z, power row; user-made groups: part 2)
-- [ ] Taskbar/dock: own always-on-top bar, running-window icons, live previews, quick settings (part 1: island bar with running/pinned apps, volume, battery, clock, Windows quick settings; live previews + own quick-settings panel: part 2)
+- [x] Custom Start menu with app groups the user defines
+- [x] Taskbar/dock: own always-on-top bar, running-window icons, live previews, quick settings
 - [x] Auto-hide in fullscreen, always-available restore of native taskbar (the native taskbar is never touched, by the user's choice)
 
 **Phase 4 part 1 (2026-11-29). Decisions: Island style; keep the Windows taskbar for now; Start opens from Wisp's button (Win key unchanged).**
@@ -164,6 +164,14 @@ The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pay
 - Checked on screen: bar appears, icons (incl. Store apps after the fix), Start panel, click Brave → front, click again → minimized, click → restored, strip reserve/release.
 
 **Idle with the island bar on (2026-11-29):** 0.04 % CPU, 244 MB private RAM (+~44 MB for the bar's renderer). Off: unchanged from Phase 3.
+
+**Phase 4 part 2 (2026-11-29):**
+- Live previews: hover a bar button 450 ms → a card with each window's title, × close and a live thumbnail. Thumbnails are DWM thumbnails (`DwmRegisterThumbnail` into the bar window at the slot rects; DWM keeps them live, no CPU in Wisp); unregistered when the card closes. Click a slot to switch. Checked with Brave.
+- Quick settings (click clock / battery / volume): Wi-Fi and Bluetooth toggles (WinRT `Windows.Devices.Radios`) with the network name, laptop brightness slider (WMI `WmiMonitorBrightness(Methods)`; uint32 args must be VT_I4), volume slider + mute, links to Windows quick settings and Settings. Read only when opened. Checked: state shown, brightness 40 → 45 → 40 confirmed by WMI; Wi-Fi/Bluetooth toggles not clicked on screen.
+- Start home is now a tile grid: Pinned + the user's own groups (New group, Rename (or double-click), Delete with confirm, Add apps mode where Enter/click adds instead of opening, × to remove a tile) + All apps. Stored in localStorage (`wisp.start.groups`). Checked: create "Study", add VS Code, delete.
+- Fix: one stylesheet serves all windows, so the bar's generic class names (`.start`, `.status`…) clashed with the launcher/notch; bar classes are now `bar-*`.
+
+**Idle with the island bar on after part 2:** 0.03 % CPU, 260 MB private RAM.
 
 ### Phase 5 — Voice commands
 - [ ] Offline, on-demand only (hold a key to talk; no always-listening mic)

@@ -10,6 +10,12 @@ interface Win {
   minimized: boolean;
   aumid?: string | null;
 }
+interface QsState {
+  wifi: boolean | null;
+  bluetooth: boolean | null;
+  network: string | null;
+  brightness: number | null;
+}
 interface Status {
   hasBattery: boolean;
   battery: number;
@@ -42,6 +48,10 @@ interface Group {
 }
 
 const PINS_KEY = "wisp.bar.pins";
+const PREVIEW_DELAY = 450; // hover this long before previews appear
+const PREVIEW_LEAVE = 250;
+const MAX_PREVIEWS = 4;
+const SLOT_W = 216;
 const fileName = (p: string) => p.split("\\").pop()?.toLowerCase() ?? "";
 const matchOf = (w: Win) => (w.aumid ? `aumid:${w.aumid}` : fileName(w.exe));
 
@@ -88,6 +98,15 @@ export default function Bar() {
   const [pins, setPins] = useState<BarPin[]>(() => loadPins() ?? []);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [menu, setMenu] = useState<{ key: string; x: number } | null>(null);
+  const [preview, setPreview] = useState<{ key: string; x: number } | null>(null);
+  const [qs, setQs] = useState<{ right: number } | null>(null);
+  const [qsState, setQsState] = useState<QsState | null>(null);
+  const [qsError, setQsError] = useState<string | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const qsRef = useRef<HTMLDivElement>(null);
+  const sendTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const firstSeen = useRef(new Map<string, number>());
   const island = useRef<HTMLDivElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -125,7 +144,15 @@ export default function Bar() {
     window.addEventListener("storage", onStorage);
     const noMenu = (e: MouseEvent) => e.preventDefault();
     window.addEventListener("contextmenu", noMenu);
+    // Clicking anywhere outside Wisp closes menus, previews and quick settings.
+    const closeAll = () => {
+      setMenu(null);
+      setPreview(null);
+      setQs(null);
+    };
+    window.addEventListener("blur", closeAll);
     return () => {
+      window.removeEventListener("blur", closeAll);
       un1.then((f) => f());
       un2.then((f) => f());
       window.removeEventListener("storage", onStorage);
@@ -182,34 +209,87 @@ export default function Bar() {
     );
   }, [groups, icons]);
 
-  // Clickable area = the island (+ the open menu).
-  useLayoutEffect(() => {
+  // Clickable area = the island + whatever popup is open.
+  const reportRegion = () => {
     const rects: [number, number, number, number][] = [];
-    for (const el of [island.current, popup.current]) {
+    for (const el of [island.current, popup.current, previewRef.current, qsRef.current]) {
       if (!el) continue;
       const r = el.getBoundingClientRect();
       rects.push([r.left, r.top, r.width, r.height]);
     }
     invoke("bar_set_region", { rects });
-  });
+  };
+  useLayoutEffect(reportRegion);
   useEffect(() => {
     const el = island.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
-      const rects: [number, number, number, number][] = [[r.left, r.top, r.width, r.height]];
-      if (popup.current) {
-        const p = popup.current.getBoundingClientRect();
-        rects.push([p.left, p.top, p.width, p.height]);
-      }
-      invoke("bar_set_region", { rects });
-    });
+    const ro = new ResizeObserver(reportRegion);
     ro.observe(el);
     return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Live previews: DWM draws each window into its slot (Rust places them).
+  useLayoutEffect(() => {
+    if (!preview || !previewRef.current) {
+      invoke("bar_preview_hide");
+      return;
+    }
+    const slots = [...previewRef.current.querySelectorAll<HTMLElement>("[data-hwnd]")].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { hwnd: Number(el.dataset.hwnd), rect: [r.left, r.top, r.width, r.height] };
+    });
+    invoke("bar_preview_show", { slots });
+  }, [preview, groups]);
+
+  function hoverIn(g: Group, e: React.MouseEvent) {
+    clearTimeout(leaveTimer.current);
+    clearTimeout(hoverTimer.current);
+    if (!g.windows.length || menu || qs) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const show = () => setPreview({ key: g.key, x: r.left + r.width / 2 });
+    if (preview) show();
+    else hoverTimer.current = setTimeout(show, PREVIEW_DELAY);
+  }
+  function hoverOut() {
+    clearTimeout(hoverTimer.current);
+    clearTimeout(leaveTimer.current);
+    leaveTimer.current = setTimeout(() => setPreview(null), PREVIEW_LEAVE);
+  }
+
+  /** Send slider values at most every 80 ms (and the last one always). */
+  function throttled(name: string, fn: () => void) {
+    clearTimeout(sendTimers.current[name]);
+    sendTimers.current[name] = setTimeout(fn, 80);
+  }
+
+  function openQs() {
+    if (qs) return setQs(null);
+    const r = island.current!.getBoundingClientRect();
+    setMenu(null);
+    setPreview(null);
+    setQsError(null);
+    setQs({ right: window.innerWidth - r.right });
+    invoke<QsState>("qs_state").then(setQsState);
+  }
+
+  async function toggleRadio(kind: "wifi" | "bluetooth") {
+    if (!qsState) return;
+    const on = !qsState[kind];
+    setQsState({ ...qsState, [kind]: on });
+    setQsError(null);
+    try {
+      await invoke("qs_set_radio", { kind, on });
+    } catch (e) {
+      setQsError(String(e));
+    }
+    invoke<QsState>("qs_state").then(setQsState);
+  }
 
   function click(g: Group) {
     setMenu(null);
+    setPreview(null);
+    clearTimeout(hoverTimer.current);
     if (!g.windows.length) {
       if (g.launch) launch(g.launch);
       return;
@@ -237,6 +317,10 @@ export default function Bar() {
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const date = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   const menuGroup = menu && groups.find((g) => g.key === menu.key);
+  const previewGroup = preview && groups.find((g) => g.key === preview.key);
+  const previewWins = previewGroup ? previewGroup.windows.slice(0, MAX_PREVIEWS) : [];
+  const previewW = previewWins.length * (SLOT_W + 8) + 8;
+  const previewLeft = preview ? Math.min(Math.max(preview.x - previewW / 2, 8), window.innerWidth - previewW - 8) : 0;
   const vol = status?.volume ?? null;
 
   return (
@@ -281,41 +365,159 @@ export default function Bar() {
         </div>
       )}
 
+      {previewGroup && previewWins.length > 0 && (
+        <div
+          className="pv"
+          ref={previewRef}
+          style={{ left: previewLeft, width: previewW }}
+          onMouseEnter={() => clearTimeout(leaveTimer.current)}
+          onMouseLeave={hoverOut}
+        >
+          {previewWins.map((w) => (
+            <div
+              key={w.hwnd}
+              className={`pv-slot${w.hwnd === active ? " on" : ""}`}
+              onClick={() => {
+                setPreview(null);
+                invoke("bar_activate", { hwnd: w.hwnd });
+              }}
+            >
+              <div className="pv-head">
+                <span className="pv-title">{w.title}</span>
+                <button
+                  className="pv-x"
+                  aria-label={`Close ${w.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    invoke("bar_close", { hwnd: w.hwnd });
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+              <div className="pv-thumb" data-hwnd={w.hwnd}>
+                {w.minimized && <span>Minimized</span>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {qs && (
+        <div className="qs" ref={qsRef} style={{ right: qs.right }} role="dialog" aria-label="Quick settings">
+          <div className="qs-tiles">
+            {(["wifi", "bluetooth"] as const).map((k) => {
+              const on = qsState?.[k];
+              const sub = on == null ? (qsState ? "Not available" : "…") : on ? (k === "wifi" ? qsState?.network ?? "On" : "On") : "Off";
+              return (
+                <button
+                  key={k}
+                  className={`qs-tile${on ? " on" : ""}`}
+                  aria-pressed={!!on}
+                  disabled={on == null}
+                  onClick={() => toggleRadio(k)}
+                >
+                  <span className="qs-tile-name">{k === "wifi" ? "Wi-Fi" : "Bluetooth"}</span>
+                  <span className="qs-tile-sub">{sub}</span>
+                </button>
+              );
+            })}
+          </div>
+          {qsState?.brightness != null && (
+            <label className="qs-slider">
+              <span className="qs-ico" aria-hidden>
+                ☀
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={qsState.brightness}
+                aria-label="Brightness"
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setQsState({ ...qsState, brightness: v });
+                  throttled("bright", () => invoke("qs_set_brightness", { level: v }).catch((err) => setQsError(String(err))));
+                }}
+              />
+              <span className="qs-val">{qsState.brightness}</span>
+            </label>
+          )}
+          {vol !== null && (
+            <div className="qs-slider">
+              <button
+                className="qs-ico btn"
+                aria-label={status!.muted ? "Unmute" : "Mute"}
+                onClick={() => invoke("bar_volume", { action: "mute" })}
+              >
+                {status!.muted ? "🔇" : "🔊"}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(vol * 100)}
+                aria-label="Volume"
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setStatus({ ...status!, volume: v / 100 });
+                  throttled("vol", () => invoke("bar_set_volume", { level: v / 100 }));
+                }}
+              />
+              <span className="qs-val">{Math.round(vol * 100)}</span>
+            </div>
+          )}
+          {qsError && <p className="qs-error">{qsError}</p>}
+          <div className="qs-foot">
+            <button className="qs-link" onClick={() => invoke("bar_quick_settings")}>
+              More in Windows quick settings
+            </button>
+            <button className="qs-link" onClick={() => invoke("launcher_open_uri", { uri: "ms-settings:" })}>
+              Settings
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="island" ref={island} role="toolbar" aria-label="Wisp taskbar">
-        <button className="start" aria-label="Start" title="Start" onClick={() => invoke("bar_start")}>
+        <button className="bar-start" aria-label="Start" title="Start" onClick={() => invoke("bar_start")}>
           <span className="start-dot" />
         </button>
-        <span className="sep" />
-        <div className="apps">
+        <span className="bar-sep" />
+        <div className="bar-apps">
           {groups.map((g) => {
             const isActive = g.windows.some((w) => w.hwnd === active);
             const icon = g.iconKey ? icons[g.iconKey] : undefined;
             return (
               <button
                 key={g.key}
-                className={`app${isActive ? " active" : ""}${g.windows.length ? " running" : ""}`}
+                className={`bar-app${isActive ? " active" : ""}${g.windows.length ? " running" : ""}`}
                 title={g.windows.length === 1 ? g.windows[0].title : g.title}
                 aria-label={g.title}
                 onClick={() => click(g)}
+                onMouseEnter={(e) => hoverIn(g, e)}
+                onMouseLeave={hoverOut}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  setPreview(null);
+                  setQs(null);
                   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
                   setMenu(menu?.key === g.key ? null : { key: g.key, x: r.left + r.width / 2 });
                 }}
               >
-                {icon ? <img src={icon} alt="" draggable={false} /> : <span className="app-fallback">{g.title.slice(0, 1)}</span>}
+                {icon ? <img src={icon} alt="" draggable={false} /> : <span className="bar-app-fallback">{g.title.slice(0, 1)}</span>}
                 <span className="run-dot" aria-hidden />
               </button>
             );
           })}
         </div>
-        <span className="sep" />
-        <div className="status">
+        <span className="bar-sep" />
+        <div className="bar-status">
           {vol !== null && (
             <button
-              className="stat"
+              className="bar-stat"
               title={status!.muted ? "Muted (click to unmute, scroll to change)" : `Volume ${Math.round(vol * 100)}% (click to mute, scroll to change)`}
-              onClick={() => invoke("bar_volume", { action: "mute" })}
+              onClick={openQs}
               onWheel={(e) => invoke("bar_volume", { action: e.deltaY < 0 ? "up" : "down" })}
             >
               <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
@@ -330,7 +532,7 @@ export default function Bar() {
             </button>
           )}
           {status?.hasBattery && (
-            <button className="stat" title={status.charging ? "Charging" : "On battery"} onClick={() => invoke("bar_quick_settings")}>
+            <button className="bar-stat" title={status.charging ? "Charging" : "On battery"} onClick={openQs}>
               <svg viewBox="0 0 20 12" width="20" height="12" aria-hidden>
                 <rect x="0.75" y="0.75" width="16" height="10.5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
                 <rect x="2.5" y="2.5" width={Math.max(1, (status.battery / 100) * 12.5)} height="7" rx="1.2" fill="currentColor" />
@@ -341,7 +543,7 @@ export default function Bar() {
               </span>
             </button>
           )}
-          <button className="clock" title={date} onClick={() => invoke("bar_quick_settings")}>
+          <button className="bar-clock" title={date} onClick={openQs}>
             {time}
           </button>
         </div>
