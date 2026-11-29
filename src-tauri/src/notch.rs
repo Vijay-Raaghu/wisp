@@ -95,6 +95,21 @@ pub fn notch_focus(window: WebviewWindow, take: bool) {
     }
 }
 
+/// Make the notch vanish instantly (empty region, no hide animation) so the
+/// picker / snip capture doesn't include it; `false` restores the pill.
+pub fn vanish(win: &WebviewWindow, gone: bool) {
+    if !gone {
+        let _ = set_region(win, PILL_W, PILL_H);
+        return;
+    }
+    if let Ok(hwnd) = win.hwnd() {
+        unsafe {
+            let rgn = CreateRectRgn(0, 0, 0, 0);
+            SetWindowRgn(hwnd, Some(rgn), true);
+        }
+    }
+}
+
 /// Called by the frontend with the logical size of the visible shape.
 #[tauri::command]
 pub fn notch_set_region(window: WebviewWindow, w: f64, h: f64) -> Result<(), String> {

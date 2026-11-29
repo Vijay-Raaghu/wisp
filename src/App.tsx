@@ -4,23 +4,36 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { COLLAPSED, EXPANDED, reducedMotion, setRegion, takeFocus } from "./notch";
 import { format, remainingOf, useTimer, type Timer } from "./timer";
-import { Clip, Cup, Home as HomeIcon, Note, Tray } from "./icons";
+import { Clip, Cup, Home as HomeIcon, Note, Pipette, Tray } from "./icons";
 import Home from "./Home";
 import ClipboardTab from "./ClipboardTab";
 import NotesTab from "./NotesTab";
 import ShelfTab from "./ShelfTab";
+import ToolsTab, { type Picked, type Snip } from "./ToolsTab";
 import { useMedia, useShelf, type Media } from "./useLive";
 import "./App.css";
 
 const CLOSE_DELAY = 200; // ms grace before collapsing, so brushing the edge doesn't flicker
+const DRAG_LEAVE_DELAY = 500; // a file drag that leaves gets longer to come back
+const TOAST_MS = 2500;
 
-type Tab = "home" | "clipboard" | "notes" | "shelf";
+type Tab = "home" | "clipboard" | "notes" | "shelf" | "tools";
 const TABS: { id: Tab; label: string; Icon: typeof HomeIcon }[] = [
   { id: "home", label: "Home", Icon: HomeIcon },
   { id: "clipboard", label: "Clipboard", Icon: Clip },
   { id: "notes", label: "Notes", Icon: Note },
   { id: "shelf", label: "Shelf", Icon: Tray },
+  { id: "tools", label: "Color picker and snip", Icon: Pipette },
 ];
+
+const MAX_COLORS = 12;
+const loadColors = (): Picked[] => {
+  try {
+    return JSON.parse(localStorage.getItem("wisp.colors") ?? "[]");
+  } catch {
+    return [];
+  }
+};
 
 /** True while the user is typing in the notch: don't collapse under them. */
 const typing = () => document.hasFocus() && !!document.activeElement?.matches("input, textarea");
@@ -33,6 +46,11 @@ export default function App() {
   const openRef = useRef(false);
   const hovering = useRef(false);
   const draggingOut = useRef(false); // a shelf file is being dragged out
+  const draggingIn = useRef(false); // files are being dragged over the notch
+  const [colors, setColors] = useState<Picked[]>(loadColors);
+  const [snip, setSnip] = useState<Snip | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const timer = useTimer(visible);
   const media = useMedia();
@@ -50,15 +68,40 @@ export default function App() {
     // Files dragged over the pill: open the shelf; dropped: park them.
     const unDrop = getCurrentWebview().onDragDropEvent((e) => {
       const p = e.payload;
-      if (p.type === "enter") {
-        setTab("shelf");
-        expand();
+      if (p.type === "enter" || p.type === "over") {
+        // Stay open for the whole drag, even when the pointer leaves the pill.
+        draggingIn.current = true;
+        clearTimeout(closeTimer.current);
+        if (p.type === "enter") {
+          setTab("shelf");
+          expand();
+        }
       } else if (p.type === "drop") {
+        draggingIn.current = false;
+        hovering.current = true;
         invoke("shelf_add", { paths: p.paths }).catch(() => {});
       } else if (p.type === "leave") {
+        draggingIn.current = false;
         hovering.current = false;
-        collapse(CLOSE_DELAY);
+        collapse(DRAG_LEAVE_DELAY);
       }
+    });
+    const flash = (text: string) => {
+      clearTimeout(toastTimer.current);
+      setToast(text);
+      toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
+    };
+    const unPick = listen<Picked>("color-picked", (e) => {
+      setColors((cs) => {
+        const next = [e.payload, ...cs.filter((c) => c.hex !== e.payload.hex)].slice(0, MAX_COLORS);
+        localStorage.setItem("wisp.colors", JSON.stringify(next));
+        return next;
+      });
+      flash(`Copied ${e.payload.hex}`);
+    });
+    const unSnip = listen<Snip>("snip-saved", (e) => {
+      setSnip(e.payload);
+      flash("Snip copied");
     });
     window.addEventListener("contextmenu", noMenu);
     window.addEventListener("blur", onBlur);
@@ -66,6 +109,8 @@ export default function App() {
     return () => {
       un.then((f) => f());
       unDrop.then((f) => f());
+      unPick.then((f) => f());
+      unSnip.then((f) => f());
       window.removeEventListener("contextmenu", noMenu);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKey);
@@ -86,7 +131,7 @@ export default function App() {
   function collapse(delay: number) {
     clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => {
-      if (!openRef.current || draggingOut.current) return;
+      if (!openRef.current || draggingOut.current || draggingIn.current) return;
       openRef.current = false;
       setOpen(false);
       (document.activeElement as HTMLElement | null)?.blur();
@@ -117,6 +162,13 @@ export default function App() {
       });
   }
 
+  /** Close the notch, then let Rust freeze the screen for the picker / snip. */
+  function startTool(mode: "pick" | "snip") {
+    hovering.current = false;
+    collapse(0);
+    invoke("tool_start", { mode }).catch(() => {});
+  }
+
   async function toggleCoffee() {
     const next = !coffee;
     await invoke("set_coffee", { on: next });
@@ -128,7 +180,11 @@ export default function App() {
       className={`notch${open ? " open" : ""}`}
       onMouseEnter={expand}
       onMouseLeave={onLeave}
-      onMouseMove={() => (hovering.current = true)}
+      onMouseMove={() => {
+        // Recovers a missed mouseenter (e.g. after the picker/snip overlay
+        // covered the notch, the page never saw the pointer leave).
+        if (!hovering.current) expand();
+      }}
       onTransitionEnd={onTransitionEnd}
     >
       <div className="strip">
@@ -146,7 +202,7 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <Status timer={timer} coffee={coffee} media={media} shelfCount={shelf.length} />
+        <Status timer={timer} coffee={coffee} media={media} shelfCount={shelf.length} toast={toast} />
         <span />
       </div>
       <div className="body" aria-hidden={!open} inert={!open}>
@@ -154,6 +210,7 @@ export default function App() {
         {tab === "clipboard" && <ClipboardTab active={open} />}
         {tab === "notes" && <NotesTab active={open} />}
         {tab === "shelf" && <ShelfTab items={shelf} dragOut={dragOut} />}
+        {tab === "tools" && <ToolsTab colors={colors} snip={snip} start={startTool} />}
       </div>
     </div>
   );
@@ -165,16 +222,19 @@ function Status({
   coffee,
   media,
   shelfCount,
+  toast,
 }: {
   timer: Timer;
   coffee: boolean;
   media: Media | null;
   shelfCount: number;
+  toast: string | null;
 }) {
   const { s } = timer;
   let right = "";
   if (s.status === "running" || s.status === "paused") right = format(remainingOf(s));
   if (s.status === "done") right = "Time's up";
+  if (toast) right = toast;
   return (
     <div className="status">
       <span className="status-left">

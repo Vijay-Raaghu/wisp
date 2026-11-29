@@ -92,6 +92,16 @@ export const Close = ({ size }: P) => (
     <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
   </svg>
 );
+export const Pipette = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M9.5 4.5l2 2M10.75 2.75a1.77 1.77 0 0 1 2.5 2.5L11.5 7 9 4.5zM9.75 5.75 4 11.5 3.5 13 5 12.5l5.75-5.75" />
+  </svg>
+);
+export const Crop = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M4.5 1.5v9.5a.5.5 0 0 0 .5.5h9.5M1.5 4.5H11a.5.5 0 0 1 .5.5v9.5" />
+  </svg>
+);
 export const FileIcon = ({ size }: P) => (
   <svg {...base(size)}>
     <path d="M4 1.75h5l3 3v9.5H4zM9 1.75v3h3" />

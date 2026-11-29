@@ -371,7 +371,7 @@ fn parse_dib(data: &[u8]) -> Option<Capture> {
 
 // ---------- images ----------
 
-fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     {
         let mut e = png::Encoder::new(&mut out, w, h);
@@ -467,6 +467,21 @@ fn dib_from_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Put text on the clipboard (history picks it up like any other copy).
+pub(crate) fn copy_text(text: &str) -> Result<(), String> {
+    let hwnd = crate::watcher::hwnd().ok_or("watcher not ready")?;
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+    unsafe { put(hwnd, CF_UNICODETEXT.0 as u32, bytes) }
+}
+
+/// Put an RGBA image on the clipboard as CF_DIB.
+pub(crate) fn copy_image(w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
+    let hwnd = crate::watcher::hwnd().ok_or("watcher not ready")?;
+    unsafe { put(hwnd, CF_DIB.0 as u32, &dib_from_rgba(w, h, rgba)) }
+}
+
 // ---------- commands ----------
 
 fn store() -> Result<&'static Mutex<Store>, String> {
@@ -504,15 +519,11 @@ pub fn clipboard_copy(id: u64) -> Result<(), String> {
         let it = s.items.iter().find(|i| i.id == id).ok_or("item not found")?;
         (it.text.clone(), it.image.as_ref().map(|f| s.dir.join(f)))
     };
-    let hwnd = crate::watcher::hwnd().ok_or("watcher not ready")?;
     if let Some(t) = text {
-        let mut wide: Vec<u16> = t.encode_utf16().collect();
-        wide.push(0);
-        let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
-        unsafe { put(hwnd, CF_UNICODETEXT.0 as u32, bytes) }
+        copy_text(&t)
     } else if let Some(path) = image {
         let (w, h, rgba) = decode_png(&path).ok_or("could not read image")?;
-        unsafe { put(hwnd, CF_DIB.0 as u32, &dib_from_rgba(w, h, &rgba)) }
+        copy_image(w, h, &rgba)
     } else {
         Err("empty item".into())
     }

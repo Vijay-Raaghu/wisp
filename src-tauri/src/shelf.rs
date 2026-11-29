@@ -9,16 +9,22 @@ use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
-use windows::core::{implement, BOOL, HRESULT, HSTRING};
+use std::ffi::c_void;
+
+use windows::core::{implement, w, BOOL, HRESULT, HSTRING};
 use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
-use windows::Win32::System::Com::IDataObject;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDataObject, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::Ole::{
     DoDragDrop, IDropSource, IDropSource_Impl, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK,
 };
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    BHID_DataObject, ILCreateFromPathW, ILFree, IShellItemArray, SHCreateShellItemArrayFromIDLists,
+    BHID_DataObject, FileOpenDialog, IFileOpenDialog, ILCreateFromPathW, ILFree, IShellItemArray,
+    SHCreateShellItemArrayFromIDLists, FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
 };
 
 const MAX_ITEMS: usize = 40;
@@ -140,6 +146,45 @@ pub fn shelf_open(app: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn shelf_reveal(app: AppHandle, path: String) -> Result<(), String> {
     app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
+// ---------- add with a file picker ----------
+
+/// The standard Windows "Open" dialog (multi-select) on its own STA thread.
+unsafe fn pick_files() -> Vec<String> {
+    unsafe {
+        let mut out = Vec::new();
+        let Ok(dlg) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) else {
+            return out;
+        };
+        if let Ok(opts) = dlg.GetOptions() {
+            let _ = dlg.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM);
+        }
+        let _ = dlg.SetTitle(w!("Add to Wisp shelf"));
+        if dlg.Show(None).is_err() {
+            return out; // cancelled
+        }
+        let Ok(items) = dlg.GetResults() else { return out };
+        for i in 0..items.GetCount().unwrap_or(0) {
+            if let Ok(path) = items.GetItemAt(i).and_then(|it| it.GetDisplayName(SIGDN_FILESYSPATH)) {
+                out.push(path.to_string().unwrap_or_default());
+                CoTaskMemFree(Some(path.0 as *const c_void));
+            }
+        }
+        out
+    }
+}
+
+#[tauri::command]
+pub fn shelf_pick() {
+    std::thread::spawn(|| unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let paths: Vec<String> = pick_files().into_iter().filter(|p| !p.is_empty()).collect();
+        CoUninitialize();
+        if !paths.is_empty() {
+            let _ = shelf_add(paths);
+        }
+    });
 }
 
 // ---------- drag out ----------
