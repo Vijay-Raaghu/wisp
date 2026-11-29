@@ -1,4 +1,5 @@
 mod clipboard;
+mod files;
 mod launcher;
 mod media;
 mod notch;
@@ -80,7 +81,10 @@ pub fn run() {
             tools::tool_start,
             tools::tool_copy_text,
             launcher::launcher_hide,
-            launcher::launcher_hotkey_ok,
+            launcher::launcher_hotkey,
+            launcher::launcher_set_hotkey,
+            files::launcher_files,
+            files::launcher_file_roots,
             launcher::launcher_apps,
             launcher::launcher_open_app,
             launcher::launcher_app_folder,
@@ -97,6 +101,7 @@ pub fn run() {
             media::init(app.handle());
             notch::create(app.handle())?;
             launcher::create(app.handle())?;
+            files::init(app.handle());
             watcher::start(app.handle().clone());
             tray(app.handle())?;
             Ok(())
@@ -106,6 +111,7 @@ pub fn run() {
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
                 watcher::stop();
+                files::save_if_dirty();
             }
         });
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { calc, convert, quick, score, SETTINGS, type Quick } from "./search";
-import { Clip, Cup, Note, Reset } from "../icons";
+import { Clip, Cup, FileIcon, Folder, Note, Pin, Reset } from "../icons";
 import "./launcher.css";
 
 interface AppEntry {
@@ -23,6 +23,25 @@ interface ClipEntry {
   thumb: string | null;
 }
 
+interface FileHit {
+  path: string;
+  name: string;
+  dir: boolean;
+}
+interface FilesResult {
+  state: "building" | "ready";
+  count: number;
+  hits: FileHit[];
+}
+/** What a pin remembers, enough to rebuild its action without the source list. */
+interface PinRef {
+  key: string;
+  title: string;
+  kind: "app" | "setting" | "file";
+  ref: string;
+  dir?: boolean;
+}
+
 interface Item {
   key: string;
   title: string;
@@ -35,6 +54,9 @@ interface Item {
   run: () => unknown;
   admin?: () => unknown;
   folder?: () => unknown;
+  shelf?: () => unknown;
+  pin?: PinRef;
+  keepOpen?: boolean;
   confirm?: boolean;
   hint?: string;
 }
@@ -42,15 +64,43 @@ interface Item {
 const MAX_RESULTS = 40;
 const ICON_BATCH = 14;
 const PREFIXES: Record<string, string> = { a: "Apps", w: "Windows", s: "Settings", c: "Clipboard", f: "Files" };
+const FILE_LIMIT = 30;
+const FILES_IN_ALL = 3; // file hits mixed into normal search
+const NOTICE_MS = 2500;
+const OPEN_GUARD_MS = 300;
 
 const hide = () => invoke("launcher_hide").catch(() => {});
 
 function loadUsage(): Record<string, number> {
   try {
-    return JSON.parse(localStorage.getItem("wisp.usage") ?? "{}");
+    const u: Record<string, number> = JSON.parse(localStorage.getItem("wisp.usage") ?? "{}");
+    // One-time cleanup: these two were triggered during automated testing, not by you.
+    if (!localStorage.getItem("wisp.usage.cleaned")) {
+      delete u["app:Chrome"];
+      delete u["app:steam://rungameid/1091500"];
+      localStorage.setItem("wisp.usage", JSON.stringify(u));
+      localStorage.setItem("wisp.usage.cleaned", "1");
+    }
+    return u;
   } catch {
     return {};
   }
+}
+
+function loadPins(): PinRef[] {
+  try {
+    return JSON.parse(localStorage.getItem("wisp.pins") ?? "[]");
+  } catch {
+    return [];
+  }
+}
+
+/** "C:\\Users\\me\\Documents\\a.txt" -> "Documents" style parent label. */
+function parentOf(path: string) {
+  const parts = path.split("\\");
+  parts.pop();
+  const i = parts.findIndex((p) => p.toLowerCase() === "users");
+  return (i >= 0 ? parts.slice(i + 2) : parts).join(" › ") || parts.join("\\");
 }
 
 const exeName = (p: string) => {
@@ -70,22 +120,35 @@ export default function Launcher() {
   const [sel, setSel] = useState(0);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [usage, setUsage] = useState(loadUsage);
+  const [pins, setPins] = useState<PinRef[]>(loadPins);
+  const [files, setFiles] = useState<FilesResult | null>(null);
+  const [filesReady, setFilesReady] = useState(false);
+  const [hotkey, setHotkey] = useState("Alt+Space");
+  const [notice, setNotice] = useState<string | null>(null);
+  // Keys or clicks that arrive right as the window appears are ignored, so a
+  // stray Enter can never launch something by accident.
+  const shownAt = useRef(0);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
 
   // Fresh data each time it opens; nothing runs while hidden.
   useEffect(() => {
     const refresh = () => {
+      shownAt.current = performance.now();
       setQuery("");
       setSel(0);
       setConfirmKey(null);
       invoke<AppEntry[]>("launcher_apps").then(setApps).catch(() => {});
       invoke<WinEntry[]>("launcher_windows").then(setWins).catch(() => {});
+      invoke<{ label: string; ok: boolean }>("launcher_hotkey").then((h) => setHotkey(h.label)).catch(() => {});
       requestAnimationFrame(() => input.current?.focus());
     };
     const un = listen("launcher-show", refresh);
+    const unFiles = listen("files-ready", () => setFilesReady(true));
     return () => {
       un.then((f) => f());
+      unFiles.then((f) => f());
     };
   }, []);
 
@@ -98,6 +161,58 @@ export default function Launcher() {
     if (mode === "c") invoke<ClipEntry[]>("clipboard_list").then(setClips).catch(() => {});
   }, [mode]);
 
+  // File search: always for f:, and a few hits in normal search once indexed.
+  useEffect(() => {
+    const wantAll = !mode && !web && q.trim().length >= 3 && filesReady;
+    if (mode !== "f" && !wantAll) {
+      setFiles(null);
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      invoke<FilesResult>("launcher_files", { query: q, limit: mode === "f" ? FILE_LIMIT : FILES_IN_ALL })
+        .then((r) => {
+          if (!live) return;
+          setFiles(r);
+          if (r.state === "ready") setFilesReady(true);
+        })
+        .catch(() => {});
+    }, 70);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [mode, q, web, filesReady]);
+
+  function flash(text: string) {
+    clearTimeout(noticeTimer.current);
+    setNotice(text);
+    noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS);
+  }
+
+  function togglePin(it: Item | undefined) {
+    if (!it?.pin) return;
+    const has = pins.some((p) => p.key === it.pin!.key);
+    const next = has ? pins.filter((p) => p.key !== it.pin!.key) : [it.pin, ...pins];
+    setPins(next);
+    localStorage.setItem("wisp.pins", JSON.stringify(next));
+    flash(has ? "Unpinned" : "Pinned to the top");
+  }
+
+  const fileItem = (h: FileHit, rank: number): Item => ({
+    key: `file:${h.path}`,
+    title: h.name,
+    subtitle: parentOf(h.path),
+    badge: h.dir ? "Folder" : "File",
+    iconKey: `path:${h.path}`,
+    glyph: h.dir ? <Folder size={16} /> : <FileIcon size={16} />,
+    rank,
+    run: () => invoke("shelf_open", { path: h.path }).then(hide),
+    folder: () => invoke("shelf_reveal", { path: h.path }).then(hide),
+    shelf: () => invoke("shelf_add", { paths: [h.path] }).then(() => flash("Added to the shelf")),
+    pin: { key: `file:${h.path}`, title: h.name, kind: "file", ref: h.path, dir: h.dir },
+  });
+
   function used(key: string) {
     const next = { ...usage, [key]: (usage[key] ?? 0) + 1 };
     setUsage(next);
@@ -106,8 +221,34 @@ export default function Launcher() {
 
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [];
-    const boost = (key: string) => Math.min((usage[key] ?? 0) * 15, 150);
+    const pinned = new Set(pins.map((p) => p.key));
+    const boost = (key: string) => Math.min((usage[key] ?? 0) * 15, 150) + (pinned.has(key) ? 300 : 0);
     const empty = !q.trim();
+
+    if (empty && !mode && !web) {
+      for (const p of pins) {
+        const base = { key: `pin:${p.key}`, title: p.title, badge: "Pinned", rank: 2000, pin: p };
+        if (p.kind === "app") {
+          out.push({
+            ...base,
+            iconKey: p.key,
+            run: () => invoke("launcher_open_app", { id: p.ref, admin: false }).then(hide),
+            admin: () => invoke("launcher_open_app", { id: p.ref, admin: true }).then(hide),
+          });
+        } else if (p.kind === "setting") {
+          out.push({ ...base, glyph: <span className="glyph">⚙</span>, run: () => invoke("launcher_open_uri", { uri: p.ref }).then(hide) });
+        } else {
+          out.push({
+            ...base,
+            subtitle: parentOf(p.ref),
+            iconKey: `path:${p.ref}`,
+            glyph: p.dir ? <Folder size={16} /> : <FileIcon size={16} />,
+            run: () => invoke("shelf_open", { path: p.ref }).then(hide),
+            folder: () => invoke("shelf_reveal", { path: p.ref }).then(hide),
+          });
+        }
+      }
+    }
 
     if (web) {
       const term = web[1];
@@ -154,7 +295,7 @@ export default function Launcher() {
     if (!mode || mode === "a") {
       for (const a of apps) {
         const key = `app:${a.id}`;
-        const s = empty ? (usage[key] ? 100 : null) : score(q, a.name);
+        const s = empty ? (usage[key] && !pinned.has(key) ? 100 : null) : score(q, a.name);
         if (s === null) continue;
         out.push({
           key,
@@ -165,6 +306,7 @@ export default function Launcher() {
           run: () => invoke("launcher_open_app", { id: a.id, admin: false }).then(hide),
           admin: () => invoke("launcher_open_app", { id: a.id, admin: true }).then(hide),
           folder: hasFolder(a.id) ? () => invoke("launcher_app_folder", { id: a.id }).then(hide) : undefined,
+          pin: { key, title: a.name, kind: "app", ref: a.id },
         });
       }
     }
@@ -198,6 +340,7 @@ export default function Launcher() {
           glyph: <span className="glyph">⚙</span>,
           rank: s - 40 + boost(`set:${uri}`),
           run: () => invoke("launcher_open_uri", { uri }).then(hide),
+          pin: { key: `set:${uri}`, title: name, kind: "setting", ref: uri },
         });
       }
     }
@@ -233,19 +376,38 @@ export default function Launcher() {
     }
 
     if (mode === "f") {
-      out.push({
-        key: "files-soon",
-        title: "File search is coming in the next update",
-        subtitle: "For now: apps (a:), windows (w:), settings (s:), clipboard (c:)",
-        badge: "Files",
-        glyph: <span className="glyph">…</span>,
-        rank: 0,
-        run: () => {},
-      });
+      if (!files || files.state === "building") {
+        out.push({
+          key: "files-building",
+          title: files ? "Indexing your folders… (first time only)" : "Searching…",
+          subtitle: "Desktop, Documents, Downloads, Pictures, Music, Videos",
+          badge: "Files",
+          glyph: <Folder size={16} />,
+          rank: 0,
+          run: () => {},
+        });
+      } else if (empty) {
+        out.push({
+          key: "files-hint",
+          title: `Type to search ${files.count.toLocaleString()} files and folders`,
+          subtitle: "Desktop, Documents, Downloads, Pictures, Music, Videos",
+          badge: "Files",
+          glyph: <Folder size={16} />,
+          rank: 0,
+          run: () => {},
+        });
+      } else {
+        files.hits.forEach((h, i) => out.push(fileItem(h, 1000 - i + boost(`file:${h.path}`))));
+        if (!files.hits.length) {
+          out.push({ key: "files-none", title: "No files match", badge: "Files", glyph: <Folder size={16} />, rank: 0, run: () => {} });
+        }
+      }
+    } else if (!mode && files?.state === "ready") {
+      files.hits.forEach((h, i) => out.push(fileItem(h, 200 - i + boost(`file:${h.path}`))));
     }
 
     return out.sort((x, y) => y.rank - x.rank).slice(0, MAX_RESULTS);
-  }, [q, mode, web, apps, wins, clips, usage]);
+  }, [q, mode, web, apps, wins, clips, usage, pins, files]);
 
   // Keep the selection in range and in view.
   useEffect(() => setSel(0), [query]);
@@ -271,6 +433,23 @@ export default function Launcher() {
 
   function quickItem(a: Quick): Item {
     switch (a.kind) {
+      case "hotkey":
+        return {
+          key: "q:hotkey",
+          title: `Set the launcher hotkey to ${a.combo}`,
+          subtitle: `Now: ${hotkey}`,
+          badge: "Wisp",
+          glyph: <span className="glyph">⌨</span>,
+          rank: 3000,
+          keepOpen: true,
+          run: () =>
+            invoke<string>("launcher_set_hotkey", { combo: a.combo })
+              .then((label) => {
+                setHotkey(label);
+                flash(`Hotkey is now ${label}`);
+              })
+              .catch((e) => flash(String(e))),
+        };
       case "timer":
         return {
           key: "q:timer",
@@ -322,12 +501,13 @@ export default function Launcher() {
   }
 
   function activate(it: Item | undefined, how: "run" | "admin" | "folder" = "run") {
-    if (!it) return;
+    if (!it || performance.now() - shownAt.current < OPEN_GUARD_MS) return;
     if (how === "run" && it.confirm && confirmKey !== it.key) {
       setConfirmKey(it.key);
       return;
     }
     const fn = how === "admin" ? it.admin : how === "folder" ? it.folder : it.run;
+    // keepOpen actions (like changing the hotkey) report back in the footer
     if (!fn) return;
     used(it.key);
     fn();
@@ -345,10 +525,17 @@ export default function Launcher() {
       setConfirmKey(null);
     } else if (e.key === "Enter") {
       e.preventDefault();
+      if (e.repeat || e.nativeEvent.isComposing) return;
       activate(items[sel], e.ctrlKey ? "admin" : "run");
     } else if (e.key.toLowerCase() === "o" && e.ctrlKey) {
       e.preventDefault();
       activate(items[sel], "folder");
+    } else if (e.key.toLowerCase() === "p" && e.ctrlKey) {
+      e.preventDefault();
+      togglePin(items[sel]);
+    } else if (e.key.toLowerCase() === "s" && e.ctrlKey) {
+      e.preventDefault();
+      items[sel]?.shelf?.();
     } else if (e.key === "Escape") {
       e.preventDefault();
       if (query) setQuery("");
@@ -360,8 +547,10 @@ export default function Launcher() {
   const hints = cur
     ? [
         cur.hint ?? (cur.confirm && confirmKey === cur.key ? "↵ Confirm" : "↵ Open"),
-        cur.admin && "Ctrl+↵ Run as admin",
-        cur.folder && "Ctrl+O Open folder",
+        cur.admin && "Ctrl+↵ Admin",
+        cur.folder && "Ctrl+O Folder",
+        cur.shelf && "Ctrl+S Shelf",
+        cur.pin && (pins.some((p) => p.key === cur.pin!.key) ? "Ctrl+P Unpin" : "Ctrl+P Pin"),
       ].filter(Boolean)
     : [];
 
@@ -409,6 +598,11 @@ export default function Launcher() {
                       <span className="lx-sub">{confirming ? "Press Enter again to confirm" : it.subtitle}</span>
                     )}
                   </span>
+                  {it.pin && pins.some((p) => p.key === it.pin!.key) && (
+                    <span className="lx-pin" aria-label="Pinned">
+                      <Pin size={12} />
+                    </span>
+                  )}
                   <span className="lx-badge">{it.badge}</span>
                 </li>
               );
@@ -417,11 +611,15 @@ export default function Launcher() {
         )}
         <div className="lx-foot">
           <span className="lx-hints">
-            {hints.map((h) => (
-              <span key={h as string}>{h}</span>
-            ))}
+            {notice ? (
+              <span className="lx-notice">{notice}</span>
+            ) : (
+              hints.map((h) => <span key={h as string}>{h}</span>)
+            )}
           </span>
-          <span className="lx-prefix-help">a: apps · w: windows · s: settings · c: clipboard · g web</span>
+          <span className="lx-prefix-help">
+            {query ? "a: apps · f: files · w: windows · s: settings · c: clipboard · g web" : `${hotkey} opens this · Ctrl+P pins`}
+          </span>
         </div>
       </div>
     </div>

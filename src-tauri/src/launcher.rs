@@ -39,6 +39,7 @@ static SHOWN_AT: Mutex<Option<Instant>> = Mutex::new(None);
 // ---------- window ----------
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let _ = APP.set(app.clone());
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
         .on_page_load(|w, p| {
             // Asleep from the start: it only wakes on Alt+Space.
@@ -105,21 +106,135 @@ pub fn toggle(app: &AppHandle) {
     let _ = win.emit("launcher-show", ());
 }
 
-static HOTKEY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// ---------- hotkey ----------
+
+pub const HOTKEY_ID: i32 = 1;
+/// Sent to the watcher window: wParam = modifiers, lParam = virtual key.
+pub const WM_SET_HOTKEY: u32 = WM_APP + 2;
+const DEFAULT_HOTKEY: &str = "Alt+Space";
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+/// (modifiers, virtual key, label, registered?)
+static HOTKEY: Mutex<(u32, u32, String, bool)> = Mutex::new((0, 0, String::new(), false));
+
+fn settings_file() -> Option<std::path::PathBuf> {
+    APP.get()?.path().app_local_data_dir().ok().map(|d| d.join("settings.json"))
+}
+
+fn saved_hotkey() -> String {
+    settings_file()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("hotkey").and_then(|h| h.as_str()).map(String::from))
+        .unwrap_or_else(|| DEFAULT_HOTKEY.into())
+}
+
+fn save_hotkey(label: &str) {
+    let Some(f) = settings_file() else { return };
+    let mut v: serde_json::Value = std::fs::read_to_string(&f)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    v["hotkey"] = serde_json::Value::String(label.into());
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(f, v.to_string());
+}
+
+/// "ctrl + shift + k" -> (modifiers, virtual key, "Ctrl+Shift+K"). Needs a modifier.
+pub fn parse_hotkey(s: &str) -> Option<(u32, u32, String)> {
+    let mut mods = 0u32;
+    let mut key: Option<(u32, String)> = None;
+    for part in s.split('+').map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()) {
+        match part.as_str() {
+            "alt" => mods |= 0x1,
+            "ctrl" | "control" => mods |= 0x2,
+            "shift" => mods |= 0x4,
+            "win" | "windows" => mods |= 0x8,
+            "space" => key = Some((0x20, "Space".into())),
+            "`" | "backquote" => key = Some((0xC0, "`".into())),
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
+                let c = k.to_ascii_uppercase();
+                key = Some((c.as_bytes()[0] as u32, c));
+            }
+            k if k.starts_with('f') && k[1..].parse::<u32>().is_ok_and(|n| (1..=12).contains(&n)) => {
+                let n: u32 = k[1..].parse().ok()?;
+                key = Some((0x6F + n, format!("F{n}")));
+            }
+            _ => return None,
+        }
+    }
+    let (vk, name) = key?;
+    if mods == 0 {
+        return None;
+    }
+    let mut label = String::new();
+    for (bit, n) in [(0x8, "Win"), (0x2, "Ctrl"), (0x1, "Alt"), (0x4, "Shift")] {
+        if mods & bit != 0 {
+            label.push_str(n);
+            label.push('+');
+        }
+    }
+    label.push_str(&name);
+    Some((mods, vk, label))
+}
 
 /// Called on the watcher thread (it owns the message loop that gets WM_HOTKEY).
 pub fn register_hotkey(hwnd: HWND) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_SPACE};
-    let ok = unsafe { RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32) }.is_ok();
-    HOTKEY_OK.store(ok, std::sync::atomic::Ordering::SeqCst);
+    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT};
+    let (mods, vk, label) = parse_hotkey(&saved_hotkey())
+        .or_else(|| parse_hotkey(DEFAULT_HOTKEY))
+        .expect("default hotkey parses");
+    let ok = unsafe { RegisterHotKey(Some(hwnd), HOTKEY_ID, HOT_KEY_MODIFIERS(mods) | MOD_NOREPEAT, vk) }.is_ok();
+    *HOTKEY.lock().unwrap() = (mods, vk, label, ok);
 }
 
-pub const HOTKEY_ID: i32 = 1;
+/// Watcher thread: swap to a new hotkey; put the old one back if it's taken.
+pub fn swap_hotkey(hwnd: HWND, mods: u32, vk: u32) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT};
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
+        if RegisterHotKey(Some(hwnd), HOTKEY_ID, HOT_KEY_MODIFIERS(mods) | MOD_NOREPEAT, vk).is_ok() {
+            let mut h = HOTKEY.lock().unwrap();
+            h.0 = mods;
+            h.1 = vk;
+            h.3 = true;
+            return true;
+        }
+        let h = HOTKEY.lock().unwrap();
+        let back = RegisterHotKey(Some(hwnd), HOTKEY_ID, HOT_KEY_MODIFIERS(h.0) | MOD_NOREPEAT, h.1).is_ok();
+        drop(h);
+        HOTKEY.lock().unwrap().3 = back;
+        false
+    }
+}
 
-/// False when another app already owns Alt+Space.
+#[derive(Serialize)]
+pub struct HotkeyInfo {
+    label: String,
+    ok: bool,
+}
+
+/// Current hotkey, and false if another app already owns it.
 #[tauri::command]
-pub fn launcher_hotkey_ok() -> bool {
-    HOTKEY_OK.load(std::sync::atomic::Ordering::SeqCst)
+pub fn launcher_hotkey() -> HotkeyInfo {
+    let h = HOTKEY.lock().unwrap();
+    HotkeyInfo { label: h.2.clone(), ok: h.3 }
+}
+
+#[tauri::command]
+pub fn launcher_set_hotkey(combo: String) -> Result<String, String> {
+    let (mods, vk, label) = parse_hotkey(&combo).ok_or("Use a modifier plus a key, e.g. Ctrl+Space or Alt+K")?;
+    let hwnd = crate::watcher::hwnd().ok_or("not ready")?;
+    let ok = unsafe { SendMessageW(hwnd, WM_SET_HOTKEY, Some(WPARAM(mods as usize)), Some(LPARAM(vk as isize))) };
+    if ok.0 == 1 {
+        HOTKEY.lock().unwrap().2 = label.clone();
+        save_hotkey(&label);
+        Ok(label)
+    } else {
+        Err(format!("{label} is already used by another app"))
+    }
 }
 
 /// Hide and put the page to sleep (only if it was actually showing).
