@@ -4,6 +4,7 @@ mod notch;
 mod notes;
 mod power;
 mod shelf;
+mod tools;
 mod watcher;
 
 /// Tray icon with a Quit item: the only way to close Wisp for now.
@@ -55,7 +56,10 @@ pub fn run() {
             shelf::shelf_clear,
             shelf::shelf_open,
             shelf::shelf_reveal,
-            shelf::shelf_drag
+            shelf::shelf_drag,
+            shelf::shelf_pick,
+            tools::tool_start,
+            tools::tool_copy_text
         ])
         .setup(|app| {
             clipboard::init(app.handle());

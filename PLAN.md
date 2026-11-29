@@ -51,8 +51,8 @@ Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webvi
 - [x] Clipboard history: text + images, pinning, event-based (no polling)
 - [x] Notes saved as Markdown files
 - [x] Coffee toggle (keep PC awake)
-- [x] Media widget (Windows media session), file shelf (shelf drag-in / drag-out still to be checked by hand)
-- [ ] Color picker, screenshot / region snip
+- [x] Media widget (Windows media session), file shelf (drag in/out checked by hand by the user)
+- [x] Color picker, screenshot / region snip
 - [x] Tray icon with Quit (added: there was no other way to close Wisp)
 
 **How the notch works (Phase 1, part 1):**
@@ -77,6 +77,16 @@ Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webvi
 - Not verified on screen: dropping files in and dragging them out (the test tool can't drive a cross-app drag).
 
 **Idle after Phase 1 part 3 (2026-11-29, release build, collapsed):** 0.03 % CPU, 162 MB private RAM. Unchanged.
+
+**Phase 1, part 4: color picker + snip, shelf fixes:**
+- One native overlay (`tools.rs`): the screen is captured once with GDI and shown frozen in a topmost borderless window over all monitors. Picker: loupe (15×15 px at 8×) with live hex; click copies `#RRGGBB`. Snip: screen dims, drag a box (click = whole monitor); PNG saved to `Pictures\Wisp Screenshots` and copied as an image. Esc / right-click cancels; auto-cancel after 60 s. Runs on its own thread, nothing when idle.
+- The notch is removed from the capture by setting an empty window region (instant). Hiding it showed a fading ghost, and turning DWM transitions off broke WebView2's hover, so neither is used.
+- After the overlay, the page can miss the mouse-enter (it never saw the leave), so a mouse-move while not hovering also opens the notch.
+- Tools tab: Pick color / Snip screen, last color as HEX / RGB / HSL (click to copy), last 12 colors (localStorage), last snip with Open / Show in folder / Add to shelf. The pill flashes "Copied #…" / "Snip copied".
+- Shelf: **Add** button / "Choose files…" opens the standard Windows file picker (multi-select). While files are dragged over the notch it stays open for the whole drag (user report: it closed as soon as the pointer left the pill).
+- Checked on screen: picker (loupe, copy), snip (selection, size label, saved file, clipboard image), Esc cancel, re-open after cancel, Add dialog. During testing, the tool once started two extra overlay runs that I couldn't reproduce afterwards (most likely the test tool's own input); watch for it.
+
+**Idle after Phase 1 (2026-11-29, release build, collapsed):** 0.02 % CPU, 158 MB private RAM (wisp.exe 5.6 MB + WebView2 152 MB). Phase 1 done; no idle regression from the baseline.
 
 ### Phase 2 — Alt+Space launcher (daily-use priority)
 Spotlight/Raycast-style single box that does many things. Own design and code.

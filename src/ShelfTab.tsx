@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ShelfItem } from "./useLive";
-import { Close, FileIcon, Folder, Tray } from "./icons";
+import { Close, FileIcon, Folder, Plus, Tray } from "./icons";
 
 const DRAG_THRESHOLD = 6; // px the pointer moves before a drag starts
 
@@ -43,23 +43,31 @@ export default function ShelfTab({ items, dragOut }: { items: ShelfItem[]; dragO
         <span className="card-title">
           Shelf <span className="count">{items.length || ""}</span>
         </span>
-        {items.length > 0 && (
-          <div className="shelf-head-actions">
+        <div className="shelf-head-actions">
+          <button className="chip add" onClick={() => invoke("shelf_pick")} title="Choose files to add">
+            <Plus size={12} /> Add
+          </button>
+          {items.length > 0 && (
+            <>
             {items.length > 1 && (
               <button className="chip drag-all" onPointerDown={onDown(items.map((i) => i.path))} title="Drag all files out">
                 Drag all
               </button>
             )}
-            <button className="chip" onClick={() => invoke("shelf_clear")}>
-              Clear
-            </button>
-          </div>
-        )}
+              <button className="chip" onClick={() => invoke("shelf_clear")}>
+                Clear
+              </button>
+            </>
+          )}
+        </div>
       </div>
       {items.length === 0 ? (
         <div className="empty shelf-empty">
           <Tray size={22} />
-          <p>Drop files here to hold them for a bit. Drag them out to drop them anywhere.</p>
+          <p>Drop files here, or choose them, to hold them for a bit. Drag them out to drop them anywhere.</p>
+          <button className="chip on" onClick={() => invoke("shelf_pick")}>
+            Choose files…
+          </button>
         </div>
       ) : (
         <ul className="shelf-grid">

@@ -62,12 +62,12 @@ body,
 }
 .tabs {
   display: flex;
-  gap: 2px;
-  padding-left: 12px;
+  gap: 1px;
+  padding-left: 8px;
   padding-top: 4px;
 }
 .tab-btn {
-  width: 28px;
+  width: 23px;
   height: 24px;
   display: grid;
   place-items: center;
@@ -652,6 +652,89 @@ ul {
 .notes-foot-actions {
   display: flex;
   gap: 2px;
+}
+
+.chip.add {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* Tools */
+.tools {
+  gap: 8px;
+}
+.tool-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  flex: none;
+}
+.tool-btn {
+  height: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: var(--card);
+  border-radius: 12px;
+  font-weight: 600;
+}
+.tool-btn:hover:not(:disabled) {
+  background: #1b1b1b;
+}
+.tool-card {
+  flex: none;
+  padding: 8px 10px;
+}
+.color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.color-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chip.value {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 5px;
+  outline: 1px solid #ffffff1f;
+  outline-offset: -1px;
+}
+.swatch.big {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  flex: none;
+}
+.swatches {
+  display: flex;
+  gap: 5px;
+  margin-top: 7px;
+}
+.snip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  box-sizing: border-box;
+}
+.snip-name {
+  min-width: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (prefers-reduced-motion: reduce) {
