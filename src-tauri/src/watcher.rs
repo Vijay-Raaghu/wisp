@@ -46,6 +46,7 @@ const WM_BAR_HOOKS: u32 = WM_APP + 4;
 const BAR_TIMER: usize = 3;
 const BAR_SETTLE_MS: u32 = 120;
 const WM_SET_VOICE_MSG: u32 = crate::voice::WM_SET_VOICE;
+const WM_TASKBAR_MSG: u32 = crate::taskbar::WM_TASKBAR;
 static BAR_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 pub fn start(app: AppHandle) {
@@ -87,6 +88,9 @@ pub fn start(app: AppHandle) {
         let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
         // The bar may have started before this window existed: place it now.
         crate::bar::reposition();
+        // Hide the Windows taskbar if the bar replaces it, or put it back if
+        // a previous run didn't get to (crash).
+        crate::taskbar::recover_if_needed(crate::bar::replacing());
         // Remember the last app (not us) that had focus, to hand focus back.
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -385,6 +389,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_SET_VOICE_MSG => LRESULT(crate::voice::apply(hwnd) as isize),
+        WM_TASKBAR_MSG => {
+            if wp.0 == 1 {
+                crate::taskbar::hide();
+            } else {
+                crate::taskbar::restore();
+            }
+            LRESULT(0)
+        }
+        m if m == crate::taskbar::taskbar_created_msg() => {
+            // Explorer restarted and made a new taskbar: hide that one too.
+            if crate::taskbar::is_hidden() {
+                crate::taskbar::hide();
+            }
+            LRESULT(0)
+        }
         WM_HOTKEY if wp.0 as i32 == crate::launcher::HOTKEY_ID => {
             if let Some(app) = APP.get() {
                 crate::launcher::toggle(app);
@@ -448,6 +467,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_CLOSE => {
+            // Quitting: the Windows taskbar always comes back.
+            if crate::taskbar::is_hidden() {
+                crate::taskbar::restore();
+            }
             let mut abd = appbar(hwnd);
             unsafe {
                 let _ = RemoveClipboardFormatListener(hwnd);

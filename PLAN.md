@@ -195,6 +195,14 @@ The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pay
 - [x] Start with Windows (`startup.rs`): Settings switch, off by default. On = one value `Wisp` under `HKCU\...\CurrentVersion\Run` pointing at the running exe (also clears Task Manager's "disabled" mark); off = removes it. Settings warns if the entry points at another copy or if this is a dev build. The uninstaller removes the entry (`src-tauri/windows/hooks.nsh`).
 - Note: Claude Code runs inside the Claude app's MSIX sandbox, so anything it launches writes AppData/HKCU into `%LOCALAPPDATA%\Packages\Claude_*\LocalCache` instead of the real locations. The user installs with `scripts/install-wisp.cmd` (double-click in Explorer), which copies those test-time settings over if the user has none, then runs the installer.
 - Checked: silent install/uninstall (in the sandbox) created and removed the files, shortcuts and Installed apps entry; installed Wisp ran from the Start menu shortcut with the new icon; the Settings switch wrote the right Run value and removed it again.
+### Taskbar replacement (2026-11-29)
+User asked for Wisp's bar to replace the Windows taskbar, not sit on top of it.
+- [x] `taskbar.rs`: Settings → Island taskbar → "Replace the Windows taskbar", or right-click the bar → Hide/Show Windows taskbar. Hiding = taskbar set to auto-hide (frees its screen space) + its windows hidden; a WinEvent hook on Explorer's process (show events only) re-hides it if Explorer shows it; "TaskbarCreated" (Explorer restart) re-applies. The bar then sits at the bottom edge with its own 60 px strip.
+- [x] Reversible: the user's own auto-hide setting is saved first (`taskbarRestore` in settings.json). Turning it off, the bar menu, quitting Wisp, `wisp.exe --restore-taskbar` (run by the uninstaller) all show it again and restore the setting. Startup restores it if a previous run didn't.
+- Checked on screen: hide → taskbar gone, work area 1020 (bar strip only), mouse at the bottom edge doesn't bring it back, Windows Start opens from the bar's button. Restore via bar menu → visible, auto-hide off, work area 972 (taskbar + bar). Quit → back (1032). Restart → hidden again. Force-kill → Explorer shows it again by itself (auto-hide left on); `--restore-taskbar` → fully back.
+- Not handled yet: the notification-area (tray) icons live in the Windows taskbar, so they aren't visible while it's hidden.
+
+**Idle with the bar replacing the taskbar:** 0.05 % CPU, 250 MB private RAM.
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.
