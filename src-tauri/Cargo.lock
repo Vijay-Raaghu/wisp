@@ -4431,6 +4431,8 @@ dependencies = [
 name = "wisp"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "png",
  "serde",
  "serde_json",
  "tauri",

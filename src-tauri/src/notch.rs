@@ -6,12 +6,12 @@
 
 use tauri::{AppHandle, Emitter, LogicalSize, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
-use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
 
 pub const LABEL: &str = "notch";
 /// Full window size in logical px (the largest the notch can grow).
-const WIN_W: f64 = 480.0;
-const WIN_H: f64 = 220.0;
+const WIN_W: f64 = 500.0;
+const WIN_H: f64 = 300.0;
 /// Collapsed pill, must match `COLLAPSED` in src/notch.ts.
 const PILL_W: f64 = 200.0;
 const PILL_H: f64 = 32.0;
@@ -78,6 +78,21 @@ fn set_region(win: &WebviewWindow, w: f64, h: f64) -> tauri::Result<()> {
         SetWindowRgn(hwnd, Some(rgn), true);
     }
     Ok(())
+}
+
+/// Take keyboard focus (typing a note), or give it back to the app you were
+/// in when the notch collapses. WebView2 activates the window on any click,
+/// so giving focus back is what keeps Ctrl+V working after a clipboard click.
+#[tauri::command]
+pub fn notch_focus(window: WebviewWindow, take: bool) {
+    let Ok(hwnd) = window.hwnd() else { return };
+    if take {
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    } else {
+        crate::watcher::restore_foreground(hwnd);
+    }
 }
 
 /// Called by the frontend with the logical size of the visible shape.

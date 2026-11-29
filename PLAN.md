@@ -48,8 +48,8 @@ Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webvi
 - [x] Hover to expand, leave to collapse, spring animation, hidden = no rendering
 - [x] Hide over fullscreen apps; multi-monitor and DPI aware (notch follows the primary monitor; a monitor picker can come later)
 - [x] Timer / Pomodoro
-- [ ] Clipboard history: text + images, pinning, event-based (no polling)
-- [ ] Notes saved as Markdown files
+- [x] Clipboard history: text + images, pinning, event-based (no polling)
+- [x] Notes saved as Markdown files
 - [x] Coffee toggle (keep PC awake)
 - [ ] Media widget (Windows media session), file shelf
 - [ ] Color picker, screenshot / region snip
@@ -62,6 +62,14 @@ Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webvi
 - Notch never takes focus when shown. Timer runs one timeout to the end; its 1 s display tick only runs while the timer is running and the notch is on screen.
 
 **Idle after Phase 1 part 1 (2026-11-29, release build, collapsed, nothing running):** 0.03 % CPU, 160 MB private RAM (wisp.exe 5.6 MB + WebView2 155 MB). Better than the baseline because the window is smaller.
+
+**Phase 1, part 2: clipboard + notes:**
+- Notch is now 460×280 expanded, with Home / Clipboard / Notes tabs in the top strip (clipped away when collapsed).
+- Clipboard: `AddClipboardFormatListener` on the watcher window. Reading waits 150 ms after each change (one-shot timer), because opening the clipboard mid-write made other apps' copies fail (3/20 → 0/30 after the fix). Keeps 60 items / 15 images; unpinned items are memory-only (images as PNG in `%LOCALAPPDATA%\com.wisp.app\clipboard`, wiped on start); pinned ones saved to `pinned.json`. Skips content marked private by password managers. UI only fetches while the tab is open.
+- Notes: Markdown files in `Documents\Wisp Notes`, first line = title, autosave 400 ms after typing, delete goes to the Recycle Bin.
+- Focus: WebView2 activates the window on any click (WS_EX_NOACTIVATE doesn't stop it), so a WinEvent hook remembers the last other app with focus, and collapsing hands focus back. Checked: Calculator → Wisp → Calculator; Ctrl+V after a clipboard click goes to your app. The notch stays open while you type in a note; Esc or clicking elsewhere closes it.
+
+**Idle after Phase 1 part 2 (2026-11-29, release build, collapsed):** 0.01 % CPU, 162 MB private RAM. Unchanged.
 
 ### Phase 2 — Alt+Space launcher (daily-use priority)
 Spotlight/Raycast-style single box that does many things. Own design and code.

@@ -1,4 +1,6 @@
+mod clipboard;
 mod notch;
+mod notes;
 mod power;
 mod watcher;
 
@@ -30,9 +32,22 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             notch::notch_set_region,
-            power::set_coffee
+            notch::notch_focus,
+            power::set_coffee,
+            clipboard::clipboard_list,
+            clipboard::clipboard_copy,
+            clipboard::clipboard_pin,
+            clipboard::clipboard_delete,
+            clipboard::clipboard_clear,
+            notes::notes_list,
+            notes::notes_read,
+            notes::notes_write,
+            notes::notes_create,
+            notes::notes_delete,
+            notes::notes_open_folder
         ])
         .setup(|app| {
+            clipboard::init(app.handle());
             notch::create(app.handle())?;
             watcher::start(app.handle().clone());
             tray(app.handle())?;
