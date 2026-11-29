@@ -513,6 +513,26 @@ pub struct Win {
     pub aumid: Option<String>,
 }
 
+/// AppUserModelID of a packaged app's process (e.g. WhatsApp), asked from
+/// the process itself, for apps whose window doesn't carry the property.
+fn process_aumid(hwnd: HWND) -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 256];
+        let mut len = buf.len() as u32;
+        let r = GetApplicationUserModelId(h, &mut len, Some(PWSTR(buf.as_mut_ptr())));
+        let _ = CloseHandle(h);
+        if r.0 != 0 {
+            return None;
+        }
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        (n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
+    }
+}
+
 /// AppUserModelID set on a window (what the taskbar groups by).
 fn window_aumid(hwnd: HWND) -> Option<String> {
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
@@ -565,7 +585,12 @@ unsafe extern "system" fn collect(hwnd: HWND, lp: LPARAM) -> BOOL {
         if exe.to_ascii_lowercase().ends_with("\\wisp.exe") {
             return TRUE;
         }
-        let aumid = if exe.to_ascii_lowercase().ends_with("\\applicationframehost.exe") { window_aumid(hwnd) } else { None };
+        // Store / packaged apps (hosted by ApplicationFrameHost, or running
+        // from WindowsApps like WhatsApp): their exe has no usable icon, so
+        // use the app ID for the real logo and for grouping.
+        let lower = exe.to_ascii_lowercase();
+        let packaged = lower.ends_with("\\applicationframehost.exe") || lower.contains("\\windowsapps\\");
+        let aumid = if packaged { window_aumid(hwnd).or_else(|| process_aumid(hwnd)) } else { None };
         out.push(Win { hwnd: hwnd.0 as i64, title, exe, minimized: IsIconic(hwnd).as_bool(), aumid });
         TRUE
     }
