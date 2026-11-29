@@ -91,15 +91,15 @@ Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webvi
 ### Phase 2 — Alt+Space launcher (daily-use priority)
 Spotlight/Raycast-style single box that does many things. Own design and code.
 - [x] Global hotkey Alt+Space, fast show/hide, hidden window kept warm (configurable hotkey: part 2)
-- [x] Search apps, open windows, Windows settings (files: part 2)
-- [x] Prefix filters: `a:` apps, `s:` settings, `w:` windows (`f:` files: part 2)
+- [x] Search apps, files, open windows, Windows settings
+- [x] Prefix filters: `a:` apps, `f:` files, `s:` settings, `w:` windows
 - [x] Inline math and unit conversion ("15% of 80", "5 km in miles")
 - [x] Quick actions: `timer 10m`, `note: ...`, `coffee on`, lock, sleep, restart (sleep / restart / shut down / sign out ask for a second Enter)
 - [x] Clipboard history via `c`
 - [x] Web search via `g ...`
-- [x] Result actions: Open, Run as admin, Open folder (Pin: part 2)
-- [ ] File index built once, updated by file-change events only
-- [ ] Pin results, configurable hotkey
+- [x] Result actions: Open, Run as admin, Open folder, Pin
+- [x] File index built once, updated by file-change events only
+- [x] Pin results, configurable hotkey
 - [ ] Plugin folder: one folder per extra command (later)
 
 **Phase 2, part 1 (2026-11-29):**
@@ -112,6 +112,16 @@ Spotlight/Raycast-style single box that does many things. Own design and code.
 - Checked on screen: open from tray, math, units, app search with icons, settings search, `timer 2m` → notch, launching Calculator, Esc clear/close, `c` prefix. Not checked: the real Alt+Space key press (the test tool may not send it), Run as admin, Open folder, web search, lock/sleep/restart.
 
 **Idle after Phase 2 part 1 (2026-11-29, release, collapsed notch + hidden launcher):** 0.01 % CPU, 199 MB private RAM (+41 MB for the warm launcher). If RAM gets tight, the launcher can be created on first use instead.
+
+**Phase 2, part 2 (2026-11-29):**
+- File search (`f:`, plus the top 3 files in normal search once indexed). Folders: Desktop, Documents, Downloads, Pictures, Music, Videos (OneDrive-redirected ones included). Skips `node_modules`, `target`, `.git`, dot-folders, AppData, hidden/system items and symlinks/junctions (OneDrive cloud files are kept: they're reparse points but not links). Max 300k entries.
+- Index is off until the first `f:`; built once on a low-priority thread, saved to `file-index.txt`. One `ReadDirectoryChangesW` watcher thread per folder (blocked in the kernel, no polling) applies adds/removes/renames; overflow → rescan that folder; saved on exit when changed. On later starts the saved index loads and one low-priority rescan runs after 2 min. Checked: create → in index, delete → gone. Current index: 552 items (the other ~14k files in Downloads are build output / node_modules).
+- File actions: Enter open, Ctrl+O show in folder, Ctrl+S add to shelf, Ctrl+P pin.
+- Pins (apps, settings, files) show first when the box is empty and get a ranking boost; stored in localStorage.
+- Hotkey: `hotkey ctrl+space` in the launcher changes it (any modifier + letter/digit/F1–F12/Space/`); saved in `settings.json`; if the new combo is taken, the old one is restored. Checked: Alt+Space → Ctrl+Alt+K → Alt+Space.
+- Fixes: the notch was hidden by a false "fullscreen app" signal (the shell reports the desktop/taskbar as fullscreen on some PCs) → now only hides when the foreground window really covers its monitor. Launcher ignores Enter/clicks in the first 300 ms after opening and auto-repeated Enter, after the launcher ran Chrome and a Steam game (Cyberpunk 2077) once each during automated testing (cause not pinned down; those usage entries were removed).
+
+**Idle after Phase 2 (2026-11-29, release, file index loaded + 6 watchers):** 0.01 % CPU, 213 MB private RAM (WebView processes vary ±15 MB between runs; wisp.exe itself 11 MB).
 
 ### Phase 3 — Live wallpaper (heaviest, needs guardrails)
 - [ ] Play MP4/WebM/GIF behind desktop icons (WorkerW technique)

@@ -241,6 +241,7 @@ export const SETTINGS: [string, string, string][] = [
 // ---------- quick actions ----------
 
 export type Quick =
+  | { kind: "hotkey"; combo: string }
   | { kind: "timer"; minutes: number; label: string }
   | { kind: "note"; text: string }
   | { kind: "coffee"; on: boolean }
@@ -257,6 +258,16 @@ const SYSTEM: { words: string[]; action: "lock" | "sleep" | "restart" | "shutdow
 export function quick(q: string): Quick[] {
   const s = q.trim();
   const out: Quick[] = [];
+  const hk = s.match(/^hotkey\s+(.+)$/i);
+  if (hk) {
+    const combo = hk[1]
+      .split("+")
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => (p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1).toLowerCase()))
+      .join("+");
+    if (combo.includes("+")) out.push({ kind: "hotkey", combo });
+  }
   const t = s.match(/^timer\s+(\d+(?:\.\d+)?)\s*(s|sec|secs|m|min|mins|minutes?|h|hr|hours?)?$/i);
   if (t) {
     const n = parseFloat(t[1]);

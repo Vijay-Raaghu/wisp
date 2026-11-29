@@ -124,6 +124,33 @@ pub fn stop() {
     }
 }
 
+/// Foreground window covers its whole monitor and isn't the desktop/taskbar.
+unsafe fn really_fullscreen() -> bool {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() {
+            return false;
+        }
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(fg, &mut buf) as usize;
+        let class = String::from_utf16_lossy(&buf[..n]);
+        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let mut r = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(fg, &mut r).is_err() {
+            return false;
+        }
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
 pub fn hwnd() -> Option<HWND> {
     match WATCHER.load(Ordering::SeqCst) {
         0 => None,
@@ -147,8 +174,11 @@ fn notch_window() -> Option<tauri::WebviewWindow> {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_APPBAR if wp.0 as u32 == ABN_FULLSCREENAPP => {
+            // The shell also reports the desktop/taskbar as "fullscreen" on
+            // some PCs, so only hide for a real fullscreen window.
+            let full = lp.0 != 0 && unsafe { really_fullscreen() };
             if let Some(win) = notch_window() {
-                notch::show(&win, lp.0 == 0);
+                notch::show(&win, !full);
             }
             LRESULT(0)
         }
@@ -157,6 +187,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 notch::place(&win);
             }
             LRESULT(0)
+        }
+        crate::launcher::WM_SET_HOTKEY => {
+            LRESULT(crate::launcher::swap_hotkey(hwnd, wp.0 as u32, lp.0 as u32) as isize)
         }
         WM_HOTKEY if wp.0 as i32 == crate::launcher::HOTKEY_ID => {
             if let Some(app) = APP.get() {
