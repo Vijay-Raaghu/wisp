@@ -1,14 +1,48 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+mod notch;
+mod power;
+mod watcher;
+
+/// Tray icon with a Quit item: the only way to close Wisp for now.
+fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::TrayIconBuilder;
+
+    let quit = MenuItem::with_id(app, "quit", "Quit Wisp", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&quit])?;
+    let mut tray = TrayIconBuilder::with_id("wisp")
+        .tooltip("Wisp")
+        .menu(&menu)
+        .on_menu_event(|app, e| {
+            if e.id() == "quit" {
+                app.exit(0);
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .invoke_handler(tauri::generate_handler![
+            notch::notch_set_region,
+            power::set_coffee
+        ])
+        .setup(|app| {
+            notch::create(app.handle())?;
+            watcher::start(app.handle().clone());
+            tray(app.handle())?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Wisp")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                watcher::stop();
+            }
+        });
 }

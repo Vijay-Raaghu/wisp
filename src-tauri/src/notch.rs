@@ -1,0 +1,87 @@
+//! The notch window: frameless, transparent, always on top, top-center of the
+//! primary monitor. The window keeps one fixed size; a Win32 window region
+//! limits drawing and hit-testing to the visible pill, so everything else is
+//! click-through. The frontend widens the region before it expands and shrinks
+//! it after it collapses.
+
+use tauri::{AppHandle, Emitter, LogicalSize, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+
+pub const LABEL: &str = "notch";
+/// Full window size in logical px (the largest the notch can grow).
+const WIN_W: f64 = 480.0;
+const WIN_H: f64 = 220.0;
+/// Collapsed pill, must match `COLLAPSED` in src/notch.ts.
+const PILL_W: f64 = 200.0;
+const PILL_H: f64 = 32.0;
+
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
+        .title("Wisp")
+        .inner_size(WIN_W, WIN_H)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .focused(false)
+        .visible(false)
+        .build()?;
+
+    place(&win);
+    set_region(&win, PILL_W, PILL_H)?;
+    show(&win, true);
+
+    let w = win.clone();
+    win.on_window_event(move |e| {
+        if let tauri::WindowEvent::ScaleFactorChanged { .. } = e {
+            place(&w);
+        }
+    });
+    Ok(())
+}
+
+/// Center at the top of the primary monitor.
+pub fn place(win: &WebviewWindow) {
+    let Ok(Some(m)) = win.primary_monitor() else { return };
+    let scale = m.scale_factor();
+    let w = (WIN_W * scale).round() as i32;
+    let x = m.position().x + (m.size().width as i32 - w) / 2;
+    let _ = win.set_size(LogicalSize::new(WIN_W, WIN_H));
+    let _ = win.set_position(PhysicalPosition::new(x, m.position().y));
+}
+
+/// Show or hide without stealing focus from whatever app is active.
+pub fn show(win: &WebviewWindow, visible: bool) {
+    if let Ok(hwnd) = win.hwnd() {
+        unsafe {
+            let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+    }
+    let _ = win.emit("notch-visible", visible);
+}
+
+fn set_region(win: &WebviewWindow, w: f64, h: f64) -> tauri::Result<()> {
+    let scale = win.scale_factor()?;
+    let total = (WIN_W * scale).round() as i32;
+    let pw = (w.clamp(1.0, WIN_W) * scale).round() as i32;
+    let ph = (h.clamp(1.0, WIN_H) * scale).round() as i32;
+    let x = (total - pw) / 2;
+    let hwnd = win.hwnd()?;
+    unsafe {
+        // The system owns the region after SetWindowRgn succeeds.
+        let rgn = CreateRectRgn(x, 0, x + pw, ph);
+        SetWindowRgn(hwnd, Some(rgn), true);
+    }
+    Ok(())
+}
+
+/// Called by the frontend with the logical size of the visible shape.
+#[tauri::command]
+pub fn notch_set_region(window: WebviewWindow, w: f64, h: f64) -> Result<(), String> {
+    set_region(&window, w, h).map_err(|e| e.to_string())
+}
