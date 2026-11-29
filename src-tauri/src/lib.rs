@@ -115,7 +115,8 @@ pub fn run() {
             bar::bar_close,
             bar::bar_status,
             bar::bar_volume,
-            bar::bar_quick_settings
+            bar::bar_quick_settings,
+            bar::bar_taskbar_pins
         ])
         .setup(|app| {
             settings::init(app.handle());
