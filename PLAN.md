@@ -1,0 +1,112 @@
+# Wisp — my own Windows notch / taskbar / launcher / live wallpaper
+
+Goal: a lightweight replacement for Fenn on a slow laptop. Notch at the top of the screen, Spotlight/Raycast-style Alt+Space launcher, custom taskbar and Start, live wallpaper, voice commands later. No license checks, no paywalls.
+
+## Hard requirements
+
+1. **CPU/RAM friendly.** Laptop is slow. No Electron. No polling loops. Idle should be near zero.
+2. **100% my own code, written from scratch.** No forking, no copying from Fenn, NotchPixel (proprietary), Nectar (GPL-3.0) or Coucou (name, mascot, icon and sounds are copyrighted). Other apps are only references for ideas and for how Windows APIs behave. Own design, own name, own assets.
+3. **Always reversible.** Every taskbar/wallpaper change must have a one-click restore of the native Windows behavior.
+4. **Local only.** Clipboard, files, screen contents never leave the PC. Network only for features the user turns on.
+
+## Stack
+
+- **Tauri v2 + Rust** backend, **React + TypeScript + Vite** UI, **Bun** as package manager. Windows build required.
+- Fresh project from the official Tauri template (`bun create tauri-app`), not a fork. License is my choice (my own code).
+- Installed and verified: Rust 1.100.1, Bun 1.4.5, VS 2022 C++ Build Tools, WebView2 158.
+- Dev commands: `bun install` then `bun run tauri dev`.
+- Native work in Rust (Win32 via the `windows` crate): hotkeys, window styles, taskbar, clipboard events, keep-awake, wallpaper layer.
+
+## References (ideas only, no copying)
+
+- Fenn (https://fenn.click/): closed source. 21 tools, notch, taskbar, Start, Alt+Space launcher, Hey Fenn voice (locked for supporters).
+- NotchPixel (https://notchpixel.com/): paid, closed source. Notch, clipboard history, file shelf, game strip, mic-mute hotkey, taskbar replacement.
+- Nectar (https://github.com/kua8/Nectar): open source, GPL-3.0. Do NOT copy or fork. Its feature list (music, control center, calendar, shelf, dock, Smart/Peek visibility) is a useful checklist only.
+- Coucou (https://github.com/Louis-CFM/coucou): MIT code, copyrighted assets. Look at its Tauri/Windows notch and offline voice dictation approach only.
+
+## Phases
+
+### Phase 0 — Scaffold
+- [x] Install C++ Build Tools, confirm `bun create tauri-app` template builds and runs
+- [x] Pick the app name (own name, not Fenn/Nectar/Coucou) and set up git — **Wisp**, id `com.wisp.app`
+- [x] Measure idle CPU/RAM of the empty app in Task Manager and write the numbers here (baseline)
+
+**Baseline (2026-11-29, empty template, release build, 800×600 window, 12 logical cores):**
+
+| Metric | Value |
+|---|---|
+| Idle CPU (60 s, after 30 s settle) | 0.06 % total |
+| RAM, private (Task Manager "Memory") | 171 MB — wisp.exe 5 MB + 6 WebView2 processes 166 MB |
+| Working set | 396 MB (shared WebView2 pages counted per process) |
+| wisp.exe size | 4.4 MB |
+| First release build | 4 m 20 s compile (+ crate download) |
+
+Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webview / fewer windows keeps this down.
+
+### Phase 1 — Notch (all new code)
+- [ ] Frameless, transparent, always-on-top window at top-center (no taskbar entry)
+- [ ] Hover to expand, leave to collapse, spring animation, hidden = no rendering
+- [ ] Hide over fullscreen apps; multi-monitor and DPI aware
+- [ ] Timer / Pomodoro
+- [ ] Clipboard history: text + images, pinning, event-based (no polling)
+- [ ] Notes saved as Markdown files
+- [ ] Coffee toggle (keep PC awake)
+- [ ] Media widget (Windows media session), file shelf
+- [ ] Color picker, screenshot / region snip
+
+### Phase 2 — Alt+Space launcher (daily-use priority)
+Spotlight/Raycast-style single box that does many things. Own design and code.
+- [ ] Global hotkey Alt+Space (configurable), fast show/hide, hidden window kept warm
+- [ ] Search apps, files, open windows, Windows settings
+- [ ] Prefix filters: `a:` apps, `f:` files, `s:` settings, `w:` windows
+- [ ] Inline math and unit conversion ("15% of 80", "5 km in miles")
+- [ ] Quick actions: `timer 10m`, `note: ...`, `coffee on`, lock, sleep, restart
+- [ ] Clipboard history via `c`
+- [ ] Web search via `g ...`
+- [ ] Result actions: Open, Run as admin, Open folder, Pin
+- [ ] File index built once, updated by file-change events only
+- [ ] Plugin folder: one folder per extra command (later)
+
+### Phase 3 — Live wallpaper (heaviest, needs guardrails)
+- [ ] Play MP4/WebM/GIF behind desktop icons (WorkerW technique)
+- [ ] Hardware video decoding, capped at 15–24 fps by default
+- [ ] Auto-pause: any maximized/fullscreen window, games, battery power, screen lock
+- [ ] Wallpaper library folder + simple picker in settings
+- [ ] One-click "back to static wallpaper"
+- [ ] Measure CPU/GPU while playing and note it here
+
+### Phase 4 — Start menu + taskbar polish
+- [ ] Custom Start menu with app groups the user defines
+- [ ] Taskbar/dock: own always-on-top bar, running-window icons, live previews, quick settings
+- [ ] Auto-hide in fullscreen, always-available restore of native taskbar
+
+### Phase 5 — Voice commands
+- [ ] Offline, on-demand only (hold a key to talk; no always-listening mic)
+- [ ] Commands: open app, set timer, play/pause, coffee on/off
+- [ ] Windows built-in speech recognition first; offline model later if needed
+
+## Performance rules
+
+- Event-driven over polling. Timers only run while a feature is visible or active.
+- Hidden windows must not render or animate.
+- Heavy features (live wallpaper, file indexing, voice) are off by default and individually switchable.
+- Record idle CPU/RAM after every phase; if a phase makes idle noticeably worse, fix before moving on.
+
+## Risks
+
+- Windows has no official way to replace the taskbar; hiding it is a workaround.
+- Global Alt+Space may clash with the system menu or Fenn. Close Fenn first or change the hotkey.
+- Overlays cannot draw over exclusive-fullscreen games (borderless windowed works).
+- Live wallpaper costs GPU/battery on bare desktop; keep loops short and small.
+- From-scratch is a lot more work (taskbar and window previews are the hardest). Order is by daily value: notch, launcher, wallpaper, then taskbar.
+- Own builds are unsigned, so SmartScreen/antivirus may warn; run from source or sign later.
+
+## Open questions for the user
+
+- Taskbar look: island, dock or classic bar?
+- Keep Alt+Space for the launcher?
+- Which Fenn features are locked besides Hey Fenn? (not found yet)
+
+## Instructions for Claude Code
+
+Read this file and `CLAUDE.md`, then start at Phase 0 and work phase by phase. This is a from-scratch project: never clone or copy code from Nectar, Fenn, NotchPixel or Coucou. Tick the checkboxes as items are done, commit per phase, and write measured idle numbers into this file. Ask before anything that changes the user's real taskbar, wallpaper or startup entries.
