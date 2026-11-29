@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { COLLAPSED, EXPANDED, reducedMotion, setRegion, takeFocus } from "./notch";
 import { format, remainingOf, useTimer, type Timer } from "./timer";
-import { Clip, Cup, Home as HomeIcon, Note } from "./icons";
+import { Clip, Cup, Home as HomeIcon, Note, Tray } from "./icons";
 import Home from "./Home";
 import ClipboardTab from "./ClipboardTab";
 import NotesTab from "./NotesTab";
+import ShelfTab from "./ShelfTab";
+import { useMedia, useShelf, type Media } from "./useLive";
 import "./App.css";
 
 const CLOSE_DELAY = 200; // ms grace before collapsing, so brushing the edge doesn't flicker
 
-type Tab = "home" | "clipboard" | "notes";
+type Tab = "home" | "clipboard" | "notes" | "shelf";
 const TABS: { id: Tab; label: string; Icon: typeof HomeIcon }[] = [
   { id: "home", label: "Home", Icon: HomeIcon },
   { id: "clipboard", label: "Clipboard", Icon: Clip },
   { id: "notes", label: "Notes", Icon: Note },
+  { id: "shelf", label: "Shelf", Icon: Tray },
 ];
 
 /** True while the user is typing in the notch: don't collapse under them. */
@@ -28,8 +32,11 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("home");
   const openRef = useRef(false);
   const hovering = useRef(false);
+  const draggingOut = useRef(false); // a shelf file is being dragged out
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const timer = useTimer(visible);
+  const media = useMedia();
+  const shelf = useShelf();
 
   useEffect(() => {
     const un = listen<boolean>("notch-visible", (e) => setVisible(e.payload));
@@ -40,11 +47,25 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") collapse(0);
     };
+    // Files dragged over the pill: open the shelf; dropped: park them.
+    const unDrop = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "enter") {
+        setTab("shelf");
+        expand();
+      } else if (p.type === "drop") {
+        invoke("shelf_add", { paths: p.paths }).catch(() => {});
+      } else if (p.type === "leave") {
+        hovering.current = false;
+        collapse(CLOSE_DELAY);
+      }
+    });
     window.addEventListener("contextmenu", noMenu);
     window.addEventListener("blur", onBlur);
     window.addEventListener("keydown", onKey);
     return () => {
       un.then((f) => f());
+      unDrop.then((f) => f());
       window.removeEventListener("contextmenu", noMenu);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKey);
@@ -65,7 +86,7 @@ export default function App() {
   function collapse(delay: number) {
     clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => {
-      if (!openRef.current) return;
+      if (!openRef.current || draggingOut.current) return;
       openRef.current = false;
       setOpen(false);
       (document.activeElement as HTMLElement | null)?.blur();
@@ -85,6 +106,17 @@ export default function App() {
     }
   }
 
+  /** Native drag of shelf files; the notch holds still until it ends. */
+  function dragOut(paths: string[]) {
+    draggingOut.current = true;
+    invoke("shelf_drag", { paths })
+      .catch(() => {})
+      .finally(() => {
+        draggingOut.current = false;
+        if (!hovering.current) collapse(CLOSE_DELAY);
+      });
+  }
+
   async function toggleCoffee() {
     const next = !coffee;
     await invoke("set_coffee", { on: next });
@@ -96,6 +128,7 @@ export default function App() {
       className={`notch${open ? " open" : ""}`}
       onMouseEnter={expand}
       onMouseLeave={onLeave}
+      onMouseMove={() => (hovering.current = true)}
       onTransitionEnd={onTransitionEnd}
     >
       <div className="strip">
@@ -113,28 +146,50 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <Status timer={timer} coffee={coffee} />
+        <Status timer={timer} coffee={coffee} media={media} shelfCount={shelf.length} />
         <span />
       </div>
       <div className="body" aria-hidden={!open} inert={!open}>
-        {tab === "home" && <Home timer={timer} coffee={coffee} toggleCoffee={toggleCoffee} />}
+        {tab === "home" && <Home timer={timer} coffee={coffee} toggleCoffee={toggleCoffee} media={media} />}
         {tab === "clipboard" && <ClipboardTab active={open} />}
         {tab === "notes" && <NotesTab active={open} />}
+        {tab === "shelf" && <ShelfTab items={shelf} dragOut={dragOut} />}
       </div>
     </div>
   );
 }
 
 /** Center of the strip: the part that stays visible in the collapsed pill. */
-function Status({ timer, coffee }: { timer: Timer; coffee: boolean }) {
+function Status({
+  timer,
+  coffee,
+  media,
+  shelfCount,
+}: {
+  timer: Timer;
+  coffee: boolean;
+  media: Media | null;
+  shelfCount: number;
+}) {
   const { s } = timer;
   let right = "";
   if (s.status === "running" || s.status === "paused") right = format(remainingOf(s));
   if (s.status === "done") right = "Time's up";
   return (
     <div className="status">
-      <span className="coffee-dot" aria-label={coffee ? "Coffee on" : undefined}>
-        {coffee && <Cup size={14} />}
+      <span className="status-left">
+        {media?.playing && media.art && <img className="pill-art" src={media.art} alt="" draggable={false} />}
+        {coffee && (
+          <span className="coffee-dot" aria-label="Coffee on">
+            <Cup size={14} />
+          </span>
+        )}
+        {shelfCount > 0 && (
+          <span className="pill-shelf" aria-label={`${shelfCount} files on shelf`}>
+            <Tray size={13} />
+            {shelfCount}
+          </span>
+        )}
       </span>
       <span className={`strip-time${s.status === "paused" ? " paused" : ""}${s.status === "done" ? " done" : ""}`}>
         {s.pomodoro && s.status !== "idle" && s.status !== "done" && <span className={`phase ${s.phase}`} aria-hidden />}

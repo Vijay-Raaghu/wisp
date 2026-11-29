@@ -51,7 +51,7 @@ Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webvi
 - [x] Clipboard history: text + images, pinning, event-based (no polling)
 - [x] Notes saved as Markdown files
 - [x] Coffee toggle (keep PC awake)
-- [ ] Media widget (Windows media session), file shelf
+- [x] Media widget (Windows media session), file shelf (shelf drag-in / drag-out still to be checked by hand)
 - [ ] Color picker, screenshot / region snip
 - [x] Tray icon with Quit (added: there was no other way to close Wisp)
 
@@ -70,6 +70,13 @@ Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webvi
 - Focus: WebView2 activates the window on any click (WS_EX_NOACTIVATE doesn't stop it), so a WinEvent hook remembers the last other app with focus, and collapsing hands focus back. Checked: Calculator → Wisp → Calculator; Ctrl+V after a clipboard click goes to your app. The notch stays open while you type in a note; Esc or clicking elsewhere closes it.
 
 **Idle after Phase 1 part 2 (2026-11-29, release build, collapsed):** 0.01 % CPU, 162 MB private RAM. Unchanged.
+
+**Phase 1, part 3: media + shelf:**
+- Media: WinRT `GlobalSystemMediaTransportControlsSessionManager` on its own MTA thread; subscribes to current-session / media-properties / playback-info change events and pushes a snapshot only when it changes. Album art is re-read only on track change. Card on Home (art, title, artist, prev / play-pause / next); the pill shows the art while playing. Checked with Media Player: title, play → pause icon → back.
+- Shelf: 4th tab. Dropping files on the pill opens the shelf (Tauri drag-drop events); only paths are stored (`shelf.json`, max 40, missing files dropped). Drag out = native OLE `DoDragDrop` with the shell's own data object, **copy or link only, never move**; the notch holds still during the drag. Double-click opens, folder button reveals, × removes from shelf (never deletes the file).
+- Not verified on screen: dropping files in and dragging them out (the test tool can't drive a cross-app drag).
+
+**Idle after Phase 1 part 3 (2026-11-29, release build, collapsed):** 0.03 % CPU, 162 MB private RAM. Unchanged.
 
 ### Phase 2 — Alt+Space launcher (daily-use priority)
 Spotlight/Raycast-style single box that does many things. Own design and code.
