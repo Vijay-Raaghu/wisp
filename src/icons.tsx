@@ -72,3 +72,28 @@ export const Folder = ({ size }: P) => (
     <path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" />
   </svg>
 );
+export const Prev = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M12 3.5v9L6 8zM4 3.5v9" fill="currentColor" />
+  </svg>
+);
+export const Next = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M4 3.5v9L10 8zM12 3.5v9" fill="currentColor" />
+  </svg>
+);
+export const Tray = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M2.5 9.5 4 4a1 1 0 0 1 1-.75h6a1 1 0 0 1 1 .75l1.5 5.5v3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1zM2.5 9.5h3l1 1.5h3l1-1.5h3" />
+  </svg>
+);
+export const Close = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+  </svg>
+);
+export const FileIcon = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M4 1.75h5l3 3v9.5H4zM9 1.75v3h3" />
+  </svg>
+);

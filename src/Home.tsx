@@ -1,12 +1,57 @@
+import { invoke } from "@tauri-apps/api/core";
 import { format, PRESETS, remainingOf, type Timer } from "./timer";
-import { Cup, Pause, Play, Reset } from "./icons";
+import type { Media } from "./useLive";
+import { Cup, Next, Pause, Play, Prev, Reset } from "./icons";
 
-export default function Home({ timer, coffee, toggleCoffee }: { timer: Timer; coffee: boolean; toggleCoffee: () => void }) {
+export default function Home({
+  timer,
+  coffee,
+  toggleCoffee,
+  media,
+}: {
+  timer: Timer;
+  coffee: boolean;
+  toggleCoffee: () => void;
+  media: Media | null;
+}) {
   return (
     <div className="home">
+      <MediaCard media={media} />
       <TimerCard timer={timer} />
       <CoffeeCard on={coffee} toggle={toggleCoffee} />
     </div>
+  );
+}
+
+const control = (action: "toggle" | "next" | "prev") => () => invoke("media_control", { action });
+
+function MediaCard({ media }: { media: Media | null }) {
+  if (!media) {
+    return (
+      <section className="card media idle" aria-label="Now playing">
+        <span className="card-title">Nothing playing</span>
+      </section>
+    );
+  }
+  return (
+    <section className="card media" aria-label="Now playing">
+      {media.art ? <img className="art" src={media.art} alt="" draggable={false} /> : <span className="art" />}
+      <div className="media-text">
+        <span className="media-title">{media.title}</span>
+        <span className="media-artist">{media.artist || " "}</span>
+      </div>
+      <div className="media-ctrls">
+        <button className="icon-btn ghost" aria-label="Previous" onClick={control("prev")} disabled={!media.canPrev}>
+          <Prev size={14} />
+        </button>
+        <button className="icon-btn primary" aria-label={media.playing ? "Pause" : "Play"} onClick={control("toggle")}>
+          {media.playing ? <Pause /> : <Play />}
+        </button>
+        <button className="icon-btn ghost" aria-label="Next" onClick={control("next")} disabled={!media.canNext}>
+          <Next size={14} />
+        </button>
+      </div>
+    </section>
   );
 }
 

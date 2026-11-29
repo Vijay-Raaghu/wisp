@@ -1,7 +1,9 @@
 mod clipboard;
+mod media;
 mod notch;
 mod notes;
 mod power;
+mod shelf;
 mod watcher;
 
 /// Tray icon with a Quit item: the only way to close Wisp for now.
@@ -44,10 +46,21 @@ pub fn run() {
             notes::notes_write,
             notes::notes_create,
             notes::notes_delete,
-            notes::notes_open_folder
+            notes::notes_open_folder,
+            media::media_get,
+            media::media_control,
+            shelf::shelf_list,
+            shelf::shelf_add,
+            shelf::shelf_remove,
+            shelf::shelf_clear,
+            shelf::shelf_open,
+            shelf::shelf_reveal,
+            shelf::shelf_drag
         ])
         .setup(|app| {
             clipboard::init(app.handle());
+            shelf::init(app.handle());
+            media::init(app.handle());
             notch::create(app.handle())?;
             watcher::start(app.handle().clone());
             tray(app.handle())?;
