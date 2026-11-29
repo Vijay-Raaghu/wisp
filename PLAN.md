@@ -90,16 +90,28 @@ Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webvi
 
 ### Phase 2 — Alt+Space launcher (daily-use priority)
 Spotlight/Raycast-style single box that does many things. Own design and code.
-- [ ] Global hotkey Alt+Space (configurable), fast show/hide, hidden window kept warm
-- [ ] Search apps, files, open windows, Windows settings
-- [ ] Prefix filters: `a:` apps, `f:` files, `s:` settings, `w:` windows
-- [ ] Inline math and unit conversion ("15% of 80", "5 km in miles")
-- [ ] Quick actions: `timer 10m`, `note: ...`, `coffee on`, lock, sleep, restart
-- [ ] Clipboard history via `c`
-- [ ] Web search via `g ...`
-- [ ] Result actions: Open, Run as admin, Open folder, Pin
+- [x] Global hotkey Alt+Space, fast show/hide, hidden window kept warm (configurable hotkey: part 2)
+- [x] Search apps, open windows, Windows settings (files: part 2)
+- [x] Prefix filters: `a:` apps, `s:` settings, `w:` windows (`f:` files: part 2)
+- [x] Inline math and unit conversion ("15% of 80", "5 km in miles")
+- [x] Quick actions: `timer 10m`, `note: ...`, `coffee on`, lock, sleep, restart (sleep / restart / shut down / sign out ask for a second Enter)
+- [x] Clipboard history via `c`
+- [x] Web search via `g ...`
+- [x] Result actions: Open, Run as admin, Open folder (Pin: part 2)
 - [ ] File index built once, updated by file-change events only
+- [ ] Pin results, configurable hotkey
 - [ ] Plugin folder: one folder per extra command (later)
+
+**Phase 2, part 1 (2026-11-29):**
+- Hotkey: `RegisterHotKey` on the existing watcher thread (no polling). Tray menu also has "Open launcher" in case Alt+Space is taken.
+- Launcher window: created hidden at startup, opens on the monitor with the cursor, closes on Esc / click outside / after an action. Hidden → WebView2 memory target Low. (`TrySuspend` was tried but the page stayed frozen after `Resume`, so it's not used.) Focus is moved into the page after showing; the "lost focus" hide ignores the first 400 ms and focus moving inside the window.
+- Sources: apps = `shell:AppsFolder` (desktop + Store apps), read when the launcher opens and cached 10 min; icons only for the top results, cached; windows = EnumWindows (visible, not cloaked, not tool windows); settings = own list of ~45 `ms-settings:` pages. Ranking: own fuzzy score + usage count (localStorage).
+- Math: own parser (no `eval`), `%`, `^`, sqrt/sin/cos/log…, "x% of y". Units: length, mass, volume, time, speed, data, temperature.
+- `launcher_open_uri` only allows `ms-settings:` and `https://` links.
+- Wisp is now single-instance (named mutex), and closing the notch window quits it cleanly (the hidden launcher no longer keeps it alive).
+- Checked on screen: open from tray, math, units, app search with icons, settings search, `timer 2m` → notch, launching Calculator, Esc clear/close, `c` prefix. Not checked: the real Alt+Space key press (the test tool may not send it), Run as admin, Open folder, web search, lock/sleep/restart.
+
+**Idle after Phase 2 part 1 (2026-11-29, release, collapsed notch + hidden launcher):** 0.01 % CPU, 199 MB private RAM (+41 MB for the warm launcher). If RAM gets tight, the launcher can be created on first use instead.
 
 ### Phase 3 — Live wallpaper (heaviest, needs guardrails)
 - [ ] Play MP4/WebM/GIF behind desktop icons (WorkerW technique)

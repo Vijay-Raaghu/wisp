@@ -99,6 +99,19 @@ export default function App() {
       });
       flash(`Copied ${e.payload.hex}`);
     });
+    // Commands from the launcher ("timer 10m", "coffee on").
+    const unCmd = listen<{ type: string; minutes?: number; on?: boolean }>("notch-command", (e) => {
+      const c = e.payload;
+      if (c.type === "timer" && c.minutes) {
+        timer.pick(c.minutes);
+        timer.start(c.minutes);
+        flash(`Timer ${c.minutes >= 1 ? Math.round(c.minutes) + " min" : Math.round(c.minutes * 60) + " s"}`);
+      } else if (c.type === "coffee" && typeof c.on === "boolean") {
+        const on = c.on;
+        invoke("set_coffee", { on }).then(() => setCoffee(on));
+        flash(on ? "Coffee on" : "Coffee off");
+      }
+    });
     const unSnip = listen<Snip>("snip-saved", (e) => {
       setSnip(e.payload);
       flash("Snip copied");
@@ -111,6 +124,7 @@ export default function App() {
       unDrop.then((f) => f());
       unPick.then((f) => f());
       unSnip.then((f) => f());
+      unCmd.then((f) => f());
       window.removeEventListener("contextmenu", noMenu);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKey);

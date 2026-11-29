@@ -4,6 +4,7 @@
 //!   so it reserves no screen space and never touches the real taskbar).
 //! - WM_DISPLAYCHANGE: monitors or resolution changed, so re-center the notch.
 //! - WM_CLIPBOARDUPDATE: something was copied (clipboard history).
+//! - WM_HOTKEY: Alt+Space opens the launcher.
 //! - EVENT_SYSTEM_FOREGROUND (WinEvent hook): remembers the last other app
 //!   with focus. WebView2 activates the notch on click, so collapsing hands
 //!   focus back and Ctrl+V after a clipboard click lands in your app.
@@ -59,6 +60,7 @@ pub fn start(app: AppHandle) {
         let mut abd = appbar(hwnd);
         SHAppBarMessage(ABM_NEW, &mut abd);
         let _ = AddClipboardFormatListener(hwnd);
+        crate::launcher::register_hotkey(hwnd);
         // Remember the last app (not us) that had focus, to hand focus back.
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -153,6 +155,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_DISPLAYCHANGE => {
             if let Some(win) = notch_window() {
                 notch::place(&win);
+            }
+            LRESULT(0)
+        }
+        WM_HOTKEY if wp.0 as i32 == crate::launcher::HOTKEY_ID => {
+            if let Some(app) = APP.get() {
+                crate::launcher::toggle(app);
             }
             LRESULT(0)
         }

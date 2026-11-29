@@ -1,0 +1,478 @@
+//! Alt+Space launcher: the window, the hotkey toggle, and the native search
+//! sources (installed apps, open windows, icons) plus the actions they need.
+//!
+//! The window is created hidden at startup and kept warm. Nothing is indexed
+//! in the background: the app list is read when the launcher opens (cached for
+//! 10 minutes) and icons only for the results on screen (cached).
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use windows::core::{w, BOOL, GUID, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const LABEL: &str = "launcher";
+const WIN_W: f64 = 680.0;
+const WIN_H: f64 = 480.0;
+const APPS_TTL: Duration = Duration::from_secs(600);
+const ICON_PX: i32 = 48;
+/// Focus juggling right after opening (e.g. from the tray menu) is ignored.
+const OPEN_GRACE: Duration = Duration::from_millis(400);
+static SHOWN_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+// ---------- window ----------
+
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
+        .on_page_load(|w, p| {
+            // Asleep from the start: it only wakes on Alt+Space.
+            if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) && !w.is_visible().unwrap_or(false) {
+                set_dormant(&w, true);
+            }
+        })
+        .title("Wisp launcher")
+        .inner_size(WIN_W, WIN_H)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .focused(false)
+        .visible(false)
+        .build()?;
+    let w = win.clone();
+    win.on_window_event(move |e| match e {
+        // Clicking anywhere else closes it, but focus moving into the web view
+        // (same window) also reports "unfocused", so check the foreground.
+        tauri::WindowEvent::Focused(false) => {
+            let just_opened = SHOWN_AT.lock().unwrap().is_some_and(|t| t.elapsed() < OPEN_GRACE);
+            let fg = unsafe { GetForegroundWindow() };
+            if !just_opened && w.hwnd().map(|h| h != fg).unwrap_or(true) {
+                hide(&w);
+            }
+        }
+        // Alt+F4 only hides it; the window stays warm.
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            hide(&w);
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+/// Hotkey handler: open on the monitor with the cursor, or close if open.
+pub fn toggle(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(LABEL) else { return };
+    if win.is_visible().unwrap_or(false) {
+        hide(&win);
+        return;
+    }
+    let mut cur = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut cur);
+    }
+    if let Ok(Some(m)) = win.monitor_from_point(cur.x as f64, cur.y as f64) {
+        let s = m.scale_factor();
+        let x = m.position().x + (m.size().width as i32 - (WIN_W * s) as i32) / 2;
+        let y = m.position().y + (m.size().height as f64 * 0.2) as i32;
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+    *SHOWN_AT.lock().unwrap() = Some(Instant::now());
+    set_dormant(&win, false);
+    let _ = win.show();
+    let _ = win.set_focus();
+    focus_page(&win);
+    let _ = win.emit("launcher-show", ());
+}
+
+static HOTKEY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called on the watcher thread (it owns the message loop that gets WM_HOTKEY).
+pub fn register_hotkey(hwnd: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_SPACE};
+    let ok = unsafe { RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32) }.is_ok();
+    HOTKEY_OK.store(ok, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub const HOTKEY_ID: i32 = 1;
+
+/// False when another app already owns Alt+Space.
+#[tauri::command]
+pub fn launcher_hotkey_ok() -> bool {
+    HOTKEY_OK.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Hide and put the page to sleep (only if it was actually showing).
+fn hide(win: &WebviewWindow) {
+    if !win.is_visible().unwrap_or(false) {
+        return;
+    }
+    let _ = win.hide();
+    set_dormant(win, true);
+}
+
+/// While hidden, WebView2 is asked to keep its memory low (it trims caches);
+/// showing sets it back to normal. The page isn't suspended: TrySuspend left
+/// it frozen after Resume, and with no timers running it idles at 0 % anyway.
+fn set_dormant(win: &WebviewWindow, dormant: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+    let _ = win.with_webview(move |wv| unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else { return };
+        if let Ok(c19) = core.cast::<ICoreWebView2_19>() {
+            let level = if dormant {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            let _ = c19.SetMemoryUsageTargetLevel(level);
+        }
+    });
+}
+
+/// Put keyboard focus inside the page so typing reaches the search box.
+fn focus_page(win: &WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+    let _ = win.with_webview(|wv| unsafe {
+        let _ = wv.controller().MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    });
+}
+
+#[tauri::command]
+pub fn launcher_hide(window: WebviewWindow) {
+    hide(&window);
+}
+
+// ---------- COM helper ----------
+
+/// Shell APIs want an STA thread; run `f` on a short-lived one.
+fn sta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let r = f();
+        CoUninitialize();
+        r
+    })
+    .join()
+    .expect("shell thread panicked")
+}
+
+// ---------- apps ----------
+
+#[derive(Clone, Serialize)]
+pub struct App {
+    id: String, // parsing name inside shell:AppsFolder (AUMID or path)
+    name: String,
+}
+
+static APPS: OnceLock<Mutex<Option<(Instant, Vec<App>)>>> = OnceLock::new();
+
+unsafe fn enumerate_apps() -> Vec<App> {
+    unsafe {
+        let mut out = Vec::new();
+        let Ok(folder) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) else {
+            return out;
+        };
+        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return out };
+        loop {
+            let mut batch: [Option<IShellItem>; 64] = std::array::from_fn(|_| None);
+            let mut got = 0u32;
+            if items.Next(&mut batch, Some(&mut got)).is_err() || got == 0 {
+                break;
+            }
+            for it in batch.iter().take(got as usize).flatten() {
+                let name = it.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(|p| take_pwstr(p));
+                let id = it.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).ok().map(|p| take_pwstr(p));
+                if let (Some(name), Some(id)) = (name, id) {
+                    if !name.is_empty() && !id.is_empty() {
+                        out.push(App { id, name });
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+unsafe fn take_pwstr(p: PWSTR) -> String {
+    unsafe {
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s
+    }
+}
+
+#[tauri::command]
+pub async fn launcher_apps() -> Vec<App> {
+    let cache = APPS.get_or_init(|| Mutex::new(None));
+    if let Some((at, list)) = cache.lock().unwrap().as_ref() {
+        if at.elapsed() < APPS_TTL {
+            return list.clone();
+        }
+    }
+    let list = sta(|| unsafe { enumerate_apps() });
+    *cache.lock().unwrap() = Some((Instant::now(), list.clone()));
+    list
+}
+
+fn apps_item_pidl(id: &str) -> Option<*mut ITEMIDLIST> {
+    unsafe {
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        let name = HSTRING::from(format!("shell:AppsFolder\\{id}"));
+        SHParseDisplayName(&name, None, &mut pidl, 0, None).ok()?;
+        (!pidl.is_null()).then_some(pidl)
+    }
+}
+
+/// Launch an app (optionally elevated, which shows the normal UAC prompt).
+#[tauri::command]
+pub async fn launcher_open_app(id: String, admin: bool) -> Result<(), String> {
+    sta(move || unsafe {
+        let pidl = apps_item_pidl(&id).ok_or("app not found")?;
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_INVOKEIDLIST,
+            lpIDList: pidl as *mut c_void,
+            lpVerb: if admin { w!("runas") } else { PCWSTR::null() },
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let r = ShellExecuteExW(&mut info);
+        ILFree(Some(pidl));
+        r.map_err(|e| e.to_string())
+    })
+}
+
+/// Desktop apps' parsing names are paths, sometimes starting with a known
+/// folder GUID ("{6D80...}\App\app.exe"). Store apps (AUMIDs) have none.
+fn app_path(id: &str) -> Option<String> {
+    if id.len() > 2 && id.as_bytes()[1] == b':' {
+        return Some(id.to_string());
+    }
+    let rest = id.strip_prefix('{')?;
+    let (guid, tail) = rest.split_once("}\\")?;
+    let guid = GUID::try_from(guid).ok()?;
+    unsafe {
+        let p = SHGetKnownFolderPath(&guid, KF_FLAG_DEFAULT, None).ok()?;
+        let base = take_pwstr(p);
+        Some(format!("{base}\\{tail}"))
+    }
+}
+
+#[tauri::command]
+pub fn launcher_app_folder(app: AppHandle, id: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = app_path(&id).ok_or("This app has no folder to open (Store app)")?;
+    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
+// ---------- icons ----------
+
+static ICONS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+
+/// HBITMAP (32bpp, premultiplied) to a PNG data URL.
+unsafe fn bitmap_to_png(bmp: HBITMAP) -> Option<String> {
+    unsafe {
+        let mut bm = BITMAP::default();
+        if GetObjectW(bmp.into(), size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void)) == 0 {
+            return None;
+        }
+        let (w, h) = (bm.bmWidth, bm.bmHeight);
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: 0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let dc = GetDC(None);
+        let lines = GetDIBits(dc, bmp, 0, h as u32, Some(px.as_mut_ptr() as *mut c_void), &mut bmi, DIB_RGB_COLORS);
+        ReleaseDC(None, dc);
+        if lines == 0 {
+            return None;
+        }
+        for p in px.chunks_exact_mut(4) {
+            let (b, g, r, a) = (p[0], p[1], p[2], p[3]);
+            let un = |c: u8| if a == 0 { 0 } else { ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8 };
+            p[0] = un(r);
+            p[1] = un(g);
+            p[2] = un(b);
+            p[3] = a;
+        }
+        let png = crate::clipboard::encode_png(w as u32, h as u32, &px)?;
+        Some(format!("data:image/png;base64,{}", STANDARD.encode(png)))
+    }
+}
+
+unsafe fn icon_for(key: &str) -> Option<String> {
+    unsafe {
+        let parsing = if let Some(id) = key.strip_prefix("app:") {
+            format!("shell:AppsFolder\\{id}")
+        } else {
+            key.strip_prefix("path:")?.to_string()
+        };
+        let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(parsing), None).ok()?;
+        let bmp = item
+            .GetImage(SIZE { cx: ICON_PX, cy: ICON_PX }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+            .ok()?;
+        let out = bitmap_to_png(bmp);
+        let _ = DeleteObject(bmp.into());
+        out
+    }
+}
+
+/// Icons for `app:<id>` / `path:<file>` keys; cached for the session.
+#[tauri::command]
+pub async fn launcher_icons(keys: Vec<String>) -> HashMap<String, String> {
+    let cache = ICONS.get_or_init(|| Mutex::new(HashMap::new()));
+    let missing: Vec<String> = {
+        let c = cache.lock().unwrap();
+        keys.iter().filter(|k| !c.contains_key(*k)).cloned().collect()
+    };
+    if !missing.is_empty() {
+        let found = sta(move || {
+            missing.into_iter().map(|k| { let v = unsafe { icon_for(&k) }; (k, v) }).collect::<Vec<_>>()
+        });
+        cache.lock().unwrap().extend(found);
+    }
+    let c = cache.lock().unwrap();
+    keys.into_iter().filter_map(|k| c.get(&k).cloned().flatten().map(|v| (k, v))).collect()
+}
+
+// ---------- open windows ----------
+
+#[derive(Serialize)]
+pub struct Win {
+    hwnd: i64,
+    title: String,
+    exe: String,
+}
+
+fn exe_of(hwnd: HWND) -> String {
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        if ok { String::from_utf16_lossy(&buf[..len as usize]) } else { String::new() }
+    }
+}
+
+unsafe extern "system" fn collect(hwnd: HWND, lp: LPARAM) -> BOOL {
+    unsafe {
+        let out = &mut *(lp.0 as *mut Vec<Win>);
+        if !IsWindowVisible(hwnd).as_bool() || GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
+            return TRUE;
+        }
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if ex & WS_EX_TOOLWINDOW.0 != 0 {
+            return TRUE;
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut c_void, 4);
+        if cloaked != 0 {
+            return TRUE;
+        }
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(hwnd, &mut buf) as usize;
+        let title = String::from_utf16_lossy(&buf[..n]);
+        if title.is_empty() || title == "Program Manager" {
+            return TRUE;
+        }
+        let exe = exe_of(hwnd);
+        if exe.to_ascii_lowercase().ends_with("\\wisp.exe") {
+            return TRUE;
+        }
+        out.push(Win { hwnd: hwnd.0 as i64, title, exe });
+        TRUE
+    }
+}
+
+#[tauri::command]
+pub fn launcher_windows() -> Vec<Win> {
+    let mut out: Vec<Win> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
+#[tauri::command]
+pub fn launcher_focus_window(window: WebviewWindow, hwnd: i64) {
+    let target = HWND(hwnd as *mut c_void);
+    unsafe {
+        if IsIconic(target).as_bool() {
+            let _ = ShowWindow(target, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(target);
+    }
+    hide(&window);
+}
+
+// ---------- links and system actions ----------
+
+/// Only Settings pages and web links: nothing else can be launched this way.
+#[tauri::command]
+pub fn launcher_open_uri(app: AppHandle, uri: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    if !(uri.starts_with("ms-settings:") || uri.starts_with("https://")) {
+        return Err("blocked link".into());
+    }
+    app.opener().open_url(uri, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Lock / sleep / restart / shut down / sign out. The launcher asks for a
+/// second Enter before anything except lock.
+#[tauri::command]
+pub fn launcher_system(action: String) -> Result<(), String> {
+    let run = |args: &[&str]| {
+        std::process::Command::new("shutdown.exe").args(args).spawn().map(|_| ()).map_err(|e| e.to_string())
+    };
+    match action.as_str() {
+        "lock" => unsafe { LockWorkStation().map_err(|e| e.to_string()) },
+        "sleep" => unsafe {
+            if SetSuspendState(false, false, false) { Ok(()) } else { Err("sleep failed".into()) }
+        },
+        "restart" => run(&["/r", "/t", "0"]),
+        "shutdown" => run(&["/s", "/t", "0"]),
+        "signout" => run(&["/l"]),
+        _ => Err("unknown action".into()),
+    }
+}
+
+/// Ask the notch to run something (start a timer, toggle coffee).
+#[tauri::command]
+pub fn launcher_notch(app: AppHandle, command: serde_json::Value) {
+    let _ = app.emit_to(crate::notch::LABEL, "notch-command", command);
+}

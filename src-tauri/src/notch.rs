@@ -37,10 +37,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     show(&win, true);
 
     let w = win.clone();
-    win.on_window_event(move |e| {
-        if let tauri::WindowEvent::ScaleFactorChanged { .. } = e {
-            place(&w);
-        }
+    let handle = app.clone();
+    win.on_window_event(move |e| match e {
+        tauri::WindowEvent::ScaleFactorChanged { .. } => place(&w),
+        // Closing the notch (e.g. WM_CLOSE) quits Wisp cleanly.
+        tauri::WindowEvent::CloseRequested { .. } => handle.exit(0),
+        _ => {}
     });
     Ok(())
 }

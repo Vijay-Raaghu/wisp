@@ -3,7 +3,7 @@
   "identifier": "default",
   "description": "Capability for the notch window",
   "windows": [
-    "notch"
+    "notch", "launcher"
   ],
   "permissions": [
     "core:default",
