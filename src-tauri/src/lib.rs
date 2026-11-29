@@ -10,6 +10,7 @@ mod qs;
 mod settings;
 mod shelf;
 mod startup;
+mod taskbar;
 mod tools;
 mod voice;
 mod wallpaper;
@@ -57,6 +58,11 @@ fn already_running() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Run by the uninstaller: bring the Windows taskbar back and exit.
+    if std::env::args().any(|a| a == "--restore-taskbar") {
+        taskbar::restore();
+        return;
+    }
     if already_running() {
         return;
     }
@@ -112,6 +118,7 @@ pub fn run() {
             bar::bar_set_region,
             bar::bar_options,
             bar::bar_set_options,
+            bar::bar_set_replace,
             bar::bar_start,
             bar::bar_windows_start,
             bar::bar_windows,

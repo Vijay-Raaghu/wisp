@@ -1,5 +1,6 @@
 //! Island taskbar: a floating rounded bar at the bottom center of the primary
-//! monitor, above the Windows taskbar (which is left alone).
+//! monitor. By default it sits above the Windows taskbar; with "replace" on,
+//! the Windows taskbar is hidden (see taskbar.rs) and the bar takes its place.
 //!
 //! - Off by default; the window only exists while it's on.
 //! - "Reserve space" registers a bottom appbar strip so maximized windows stop
@@ -41,11 +42,27 @@ const STRIP_H: f64 = 60.0; // island 48 + gaps
 pub struct Options {
     enabled: bool,
     reserve: bool,
+    /// Hide the Windows taskbar while the bar is on.
+    replace: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { enabled: false, reserve: true }
+        Options { enabled: false, reserve: true, replace: false }
+    }
+}
+
+/// The bar is on and set to replace the Windows taskbar.
+pub fn replacing() -> bool {
+    let o = opts().lock().unwrap();
+    o.enabled && o.replace
+}
+
+/// Hide or bring back the Windows taskbar to match the options.
+fn apply_replace() {
+    let want = replacing();
+    if want || crate::taskbar::is_hidden() {
+        crate::taskbar::request(want);
     }
 }
 
@@ -217,7 +234,21 @@ pub async fn bar_set_options(app: AppHandle, options: Options) -> Result<(), Str
     } else {
         stop(&app);
     }
+    apply_replace();
     Ok(())
+}
+
+/// Right-click menu on the bar: hide or bring back the Windows taskbar.
+#[tauri::command]
+pub fn bar_set_replace(on: bool) -> Options {
+    let next = {
+        let mut o = opts().lock().unwrap();
+        o.replace = on;
+        o.clone()
+    };
+    settings::set("bar", serde_json::to_value(&next).unwrap_or_default());
+    apply_replace();
+    next
 }
 
 /// Island geometry for placing the Start panel above it (physical px).

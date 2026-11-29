@@ -15,7 +15,11 @@ pub fn init(app: &AppHandle) {
 }
 
 fn file() -> Option<PathBuf> {
-    APP.get()?.path().app_local_data_dir().ok().map(|d| d.join("settings.json"))
+    match APP.get() {
+        Some(app) => app.path().app_local_data_dir().ok().map(|d| d.join("settings.json")),
+        // Before Tauri starts (wisp.exe --restore-taskbar): same folder by hand.
+        None => std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("com.wisp.app").join("settings.json")),
+    }
 }
 
 pub fn load() -> Value {

@@ -61,7 +61,7 @@ export default function Settings() {
   const [hotkey, setHotkey] = useState("");
   const [hotkeyInput, setHotkeyInput] = useState("");
   const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
-  const [bar, setBar] = useState<{ enabled: boolean; reserve: boolean } | null>(null);
+  const [bar, setBar] = useState<{ enabled: boolean; reserve: boolean; replace: boolean } | null>(null);
   const [barBusy, setBarBusy] = useState(false);
   const [startup, setStartup] = useState<StartupState | null>(null);
   const [startupMsg, setStartupMsg] = useState<string | null>(null);
@@ -77,7 +77,7 @@ export default function Settings() {
       setHotkey(h.label);
       if (!h.ok) setHotkeyMsg(`${h.label} is used by another app. Pick another one.`);
     });
-    invoke<{ enabled: boolean; reserve: boolean }>("bar_options").then(setBar);
+    invoke<{ enabled: boolean; reserve: boolean; replace: boolean }>("bar_options").then(setBar);
     invoke<StartupState>("startup_state").then(setStartup);
     invoke<VoiceState>("voice_options").then((v) => {
       setVoice(v);
@@ -104,7 +104,7 @@ export default function Settings() {
     }
   }
 
-  async function updateBar(patch: Partial<{ enabled: boolean; reserve: boolean }>) {
+  async function updateBar(patch: Partial<{ enabled: boolean; reserve: boolean; replace: boolean }>) {
     if (!bar) return;
     const next = { ...bar, ...patch };
     setBarBusy(true);
@@ -282,9 +282,11 @@ export default function Settings() {
             <div>
               <h2 id="bar-h">Island taskbar</h2>
               <p className="st-muted">
-                {bar.enabled
-                  ? "On: Wisp's bar floats above the Windows taskbar."
-                  : "Off. The Windows taskbar is never changed either way."}
+                {!bar.enabled
+                  ? "Off. The Windows taskbar is unchanged."
+                  : bar.replace
+                    ? "On, replacing the Windows taskbar (it's hidden while Wisp runs)."
+                    : "On: Wisp's bar floats above the Windows taskbar."}
               </p>
             </div>
             <button
@@ -299,10 +301,14 @@ export default function Settings() {
             </button>
           </div>
           <label className="st-check">
+            <input type="checkbox" checked={bar.replace} disabled={barBusy} onChange={(e) => updateBar({ replace: e.target.checked })} />
+            Replace the Windows taskbar (hides it; right-click Wisp's bar to bring it back)
+          </label>
+          <label className="st-check">
             <input type="checkbox" checked={bar.reserve} disabled={barBusy} onChange={(e) => updateBar({ reserve: e.target.checked })} />
             Keep maximized windows above the bar (reserves a strip of the screen)
           </label>
-          <p className="st-muted small">Starts with your Windows taskbar pins. Right-click any app on the bar to pin or unpin it, or to see its windows.</p>
+          <p className="st-muted small">The Windows taskbar always comes back when you turn this off, quit Wisp or uninstall it. Starts with your Windows taskbar pins. Right-click any app on the bar to pin or unpin it, or to see its windows.</p>
         </section>
       )}
 

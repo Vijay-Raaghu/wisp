@@ -77,6 +77,9 @@ function launch(l: Launch) {
   return l.kind === "app" ? invoke("launcher_open_app", { id: l.ref, admin: false }) : invoke("shelf_open", { path: l.ref });
 }
 
+/** Menu key for right-clicking the bar itself (not an app). */
+const BAR_MENU = "__bar";
+
 /** The island taskbar. Everything updates from Rust events; only the clock ticks (once a minute). */
 export default function Bar() {
   const [wins, setWins] = useState<Win[]>([]);
@@ -98,6 +101,7 @@ export default function Bar() {
   const island = useRef<HTMLDivElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const now = useClock();
+  const [replacing, setReplacing] = useState(false); // Windows taskbar hidden by Wisp
 
   useEffect(() => {
     const loadWins = () =>
@@ -124,6 +128,7 @@ export default function Bar() {
         setPins(imported);
       });
     }
+    invoke<{ replace: boolean }>("bar_options").then((o) => setReplacing(o.replace));
     const un1 = listen("bar-windows", loadWins);
     const un2 = listen("bar-status", loadStatus);
     // Pins live in localStorage, shared with the launcher window.
@@ -352,6 +357,31 @@ export default function Bar() {
         </div>
       )}
 
+      {menu?.key === BAR_MENU && (
+        <div className="bar-menu" ref={popup} style={{ left: menu.x }} role="menu">
+          <button
+            className="bar-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              invoke<{ replace: boolean }>("bar_set_replace", { on: !replacing }).then((o) => setReplacing(o.replace));
+            }}
+          >
+            {replacing ? "Show Windows taskbar" : "Hide Windows taskbar"}
+          </button>
+          <button
+            className="bar-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              invoke("open_settings");
+            }}
+          >
+            Wisp settings…
+          </button>
+        </div>
+      )}
+
       {previewGroup && previewWins.length > 0 && (
         <div
           className="pv"
@@ -466,7 +496,19 @@ export default function Bar() {
         </div>
       )}
 
-      <div className="island" ref={island} role="toolbar" aria-label="Wisp taskbar">
+      <div
+        className="island"
+        ref={island}
+        role="toolbar"
+        aria-label="Wisp taskbar"
+        onContextMenu={(e) => {
+          // Anywhere but an app (apps have their own menu): bar options.
+          if ((e.target as HTMLElement).closest(".bar-app")) return;
+          setPreview(null);
+          setQs(null);
+          setMenu(menu?.key === BAR_MENU ? null : { key: BAR_MENU, x: e.clientX });
+        }}
+      >
         <button
           className="bar-start"
           aria-label="Windows Start"
