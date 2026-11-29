@@ -17,30 +17,54 @@ interface Status {
   volume: number | null;
   muted: boolean;
 }
-interface PinRef {
+/** How to start an app: a launcher (AppsFolder) id, or a file/shortcut path. */
+interface Launch {
+  kind: "app" | "path";
+  ref: string;
+}
+/** A pin on the bar. `match` ties running windows to it: an exe file name, or "aumid:<id>" for Store apps. */
+interface BarPin {
   key: string;
   title: string;
-  kind: "app" | "setting" | "file";
-  ref: string;
+  launch: Launch;
+  match: string;
+  iconKey: string;
 }
 /** One button on the bar: a pinned app and/or a group of its windows. */
 interface Group {
   key: string;
   title: string;
   iconKey?: string;
-  appId?: string; // to launch when nothing is running
+  launch?: Launch; // to start it when nothing is running / "New window"
+  match: string;
   pinned: boolean;
   windows: Win[];
 }
 
+const PINS_KEY = "wisp.bar.pins";
 const fileName = (p: string) => p.split("\\").pop()?.toLowerCase() ?? "";
-const loadPins = (): PinRef[] => {
+const matchOf = (w: Win) => (w.aumid ? `aumid:${w.aumid}` : fileName(w.exe));
+
+/** null = never set up (first run: import the Windows taskbar pins). */
+function loadPins(): BarPin[] | null {
+  const raw = localStorage.getItem(PINS_KEY);
+  if (raw === null) return null;
   try {
-    return (JSON.parse(localStorage.getItem("wisp.pins") ?? "[]") as PinRef[]).filter((p) => p.kind === "app");
+    return (JSON.parse(raw) as BarPin[]).map(fixMatch);
   } catch {
     return [];
   }
-};
+}
+/** Windows' "File Explorer" shortcut points at a shell location, not explorer.exe. */
+function fixMatch(p: BarPin): BarPin {
+  return !p.match && /file explorer/i.test(p.title) ? { ...p, match: "explorer.exe" } : p;
+}
+function savePins(pins: BarPin[]) {
+  localStorage.setItem(PINS_KEY, JSON.stringify(pins));
+}
+function launch(l: Launch) {
+  return l.kind === "app" ? invoke("launcher_open_app", { id: l.ref, admin: false }) : invoke("shelf_open", { path: l.ref });
+}
 
 function useClock() {
   const [now, setNow] = useState(() => new Date());
@@ -61,7 +85,7 @@ export default function Bar() {
   const [wins, setWins] = useState<Win[]>([]);
   const [active, setActive] = useState(0);
   const [status, setStatus] = useState<Status | null>(null);
-  const [pins, setPins] = useState<PinRef[]>(loadPins);
+  const [pins, setPins] = useState<BarPin[]>(() => loadPins() ?? []);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [menu, setMenu] = useState<{ key: string; x: number } | null>(null);
   const firstSeen = useRef(new Map<string, number>());
@@ -78,10 +102,26 @@ export default function Bar() {
     const loadStatus = () => invoke<Status>("bar_status").then(setStatus);
     loadWins();
     loadStatus();
+    // First run: start with the same pins as the Windows taskbar.
+    if (loadPins() === null) {
+      invoke<{ name: string; lnk: string; target: string }[]>("bar_taskbar_pins").then((tp) => {
+        const imported: BarPin[] = tp.map((t) =>
+          fixMatch({
+            key: `lnk:${t.lnk}`,
+            title: t.name,
+            launch: { kind: "path", ref: t.lnk },
+            match: fileName(t.target),
+            iconKey: `path:${t.lnk}`,
+          }),
+        );
+        savePins(imported);
+        setPins(imported);
+      });
+    }
     const un1 = listen("bar-windows", loadWins);
     const un2 = listen("bar-status", loadStatus);
     // Pins live in localStorage, shared with the launcher window.
-    const onStorage = (e: StorageEvent) => e.key === "wisp.pins" && setPins(loadPins());
+    const onStorage = (e: StorageEvent) => e.key === PINS_KEY && setPins(loadPins() ?? []);
     window.addEventListener("storage", onStorage);
     const noMenu = (e: MouseEvent) => e.preventDefault();
     window.addEventListener("contextmenu", noMenu);
@@ -97,26 +137,26 @@ export default function Bar() {
     const out: Group[] = pins.map((p) => ({
       key: p.key,
       title: p.title,
-      iconKey: p.key,
-      appId: p.ref,
+      iconKey: p.iconKey,
+      launch: p.launch,
+      match: p.match,
       pinned: true,
       windows: [],
     }));
     for (const w of wins) {
-      const exe = fileName(w.exe);
-      const pin = out.find(
-        (g) => g.pinned && (w.aumid ? g.appId === w.aumid : !!exe && !!g.appId?.toLowerCase().endsWith(exe)),
-      );
+      const m = matchOf(w);
+      const pin = m && out.find((g) => g.pinned && g.match === m);
       if (pin) {
         pin.windows.push(w);
         continue;
       }
       // Store apps are grouped by their app id and use that app's icon.
-      const key = w.aumid ? `app:${w.aumid}` : exe && exe !== "applicationframehost.exe" ? `exe:${exe}` : `win:${w.hwnd}`;
+      const key = w.aumid ? `app:${w.aumid}` : m && m !== "applicationframehost.exe" ? `exe:${m}` : `win:${w.hwnd}`;
       let g = out.find((x) => x.key === key);
       if (!g) {
         const iconKey = w.aumid ? `app:${w.aumid}` : w.exe ? `path:${w.exe}` : undefined;
-        g = { key, title: w.title, iconKey, appId: w.aumid ?? undefined, pinned: false, windows: [] };
+        const l: Launch | undefined = w.aumid ? { kind: "app", ref: w.aumid } : w.exe ? { kind: "path", ref: w.exe } : undefined;
+        g = { key, title: w.title, iconKey, launch: l, match: m, pinned: false, windows: [] };
         out.push(g);
       }
       g.windows.push(w);
@@ -171,7 +211,7 @@ export default function Bar() {
   function click(g: Group) {
     setMenu(null);
     if (!g.windows.length) {
-      if (g.appId) invoke("launcher_open_app", { id: g.appId, admin: false });
+      if (g.launch) launch(g.launch);
       return;
     }
     // Cycle through a group's windows when it's already in front.
@@ -181,12 +221,16 @@ export default function Bar() {
   }
 
   function togglePin(g: Group) {
-    const all: PinRef[] = JSON.parse(localStorage.getItem("wisp.pins") ?? "[]");
-    let next: PinRef[];
-    if (g.pinned) next = all.filter((p) => p.key !== g.key);
-    else return; // pinning needs the app's launcher id: pin from the launcher (Ctrl+P)
-    localStorage.setItem("wisp.pins", JSON.stringify(next));
-    setPins(loadPins());
+    let next: BarPin[];
+    if (g.pinned) {
+      next = pins.filter((p) => p.key !== g.key);
+    } else {
+      if (!g.launch || !g.iconKey) return;
+      const title = g.windows[0]?.title.split(" - ").pop()?.trim() || g.title;
+      next = [...pins, { key: `pin:${g.match}`, title, launch: g.launch, match: g.match, iconKey: g.iconKey }];
+    }
+    savePins(next);
+    setPins(next);
     setMenu(null);
   }
 
@@ -217,24 +261,22 @@ export default function Bar() {
               </button>
             </div>
           ))}
-          {menuGroup.appId && (
+          {menuGroup.launch && (
             <button
               className="bar-menu-item"
               role="menuitem"
               onClick={() => {
                 setMenu(null);
-                invoke("launcher_open_app", { id: menuGroup.appId, admin: false });
+                launch(menuGroup.launch!);
               }}
             >
-              New window
+              {menuGroup.windows.length ? "New window" : "Open"}
             </button>
           )}
-          {menuGroup.pinned ? (
+          {(menuGroup.pinned || menuGroup.launch) && (
             <button className="bar-menu-item" role="menuitem" onClick={() => togglePin(menuGroup)}>
-              Unpin from bar
+              {menuGroup.pinned ? "Unpin from bar" : "Pin to bar"}
             </button>
-          ) : (
-            <div className="bar-menu-hint">Pin it from the launcher with Ctrl+P</div>
           )}
         </div>
       )}

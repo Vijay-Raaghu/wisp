@@ -215,7 +215,7 @@ export default function Settings() {
             <input type="checkbox" checked={bar.reserve} disabled={barBusy} onChange={(e) => updateBar({ reserve: e.target.checked })} />
             Keep maximized windows above the bar (reserves a strip of the screen)
           </label>
-          <p className="st-muted small">Pin apps to the bar from the launcher with Ctrl+P. Right-click a bar button for its windows.</p>
+          <p className="st-muted small">Starts with your Windows taskbar pins. Right-click any app on the bar to pin or unpin it, or to see its windows.</p>
         </section>
       )}
 

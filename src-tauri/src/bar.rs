@@ -383,6 +383,59 @@ fn stop_volume_watch() {
     }
 }
 
+// ---------- pins ----------
+
+#[derive(Serialize)]
+pub struct TaskbarPin {
+    name: String,
+    lnk: String,
+    target: String,
+}
+
+/// The apps pinned on the Windows taskbar (its shortcut folder), so the bar
+/// can start with the same pins. Read-only; Store-app pins aren't shortcuts
+/// and are skipped.
+#[tauri::command]
+pub async fn bar_taskbar_pins() -> Vec<TaskbarPin> {
+    let Some(dir) = std::env::var_os("APPDATA")
+        .map(|a| std::path::PathBuf::from(a).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"))
+    else {
+        return vec![];
+    };
+    let lnks: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")))
+        .collect();
+    crate::launcher::sta(move || {
+        lnks.into_iter()
+            .map(|p| TaskbarPin {
+                name: p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+                target: unsafe { shortcut_target(&p) }.unwrap_or_default(),
+                lnk: p.to_string_lossy().to_string(),
+            })
+            .collect()
+    })
+}
+
+/// Target path of a .lnk (IShellLink), e.g. C:\...\brave.exe.
+unsafe fn shortcut_target(lnk: &std::path::Path) -> Option<String> {
+    use windows::core::{Interface, HSTRING};
+    use windows::Win32::System::Com::{IPersistFile, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(lnk.as_os_str()), STGM_READ).ok()?;
+        let mut buf = [0u16; 520];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let s = String::from_utf16_lossy(&buf[..n]);
+        (!s.is_empty()).then_some(s)
+    }
+}
+
 /// On quit: give the reserved strip back.
 pub fn shutdown() {
     unreserve();

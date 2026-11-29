@@ -301,7 +301,7 @@ pub fn launcher_hide(window: WebviewWindow) {
 // ---------- COM helper ----------
 
 /// Shell APIs want an STA thread; run `f` on a short-lived one.
-fn sta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+pub(crate) fn sta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let r = f();
