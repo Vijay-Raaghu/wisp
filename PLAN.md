@@ -44,15 +44,24 @@ Goal: a lightweight replacement for Fenn on a slow laptop. Notch at the top of t
 Note: WebView2 is most of the RAM. Phase 1 should check whether one shared webview / fewer windows keeps this down.
 
 ### Phase 1 — Notch (all new code)
-- [ ] Frameless, transparent, always-on-top window at top-center (no taskbar entry)
-- [ ] Hover to expand, leave to collapse, spring animation, hidden = no rendering
-- [ ] Hide over fullscreen apps; multi-monitor and DPI aware
-- [ ] Timer / Pomodoro
+- [x] Frameless, transparent, always-on-top window at top-center (no taskbar entry)
+- [x] Hover to expand, leave to collapse, spring animation, hidden = no rendering
+- [x] Hide over fullscreen apps; multi-monitor and DPI aware (notch follows the primary monitor; a monitor picker can come later)
+- [x] Timer / Pomodoro
 - [ ] Clipboard history: text + images, pinning, event-based (no polling)
 - [ ] Notes saved as Markdown files
-- [ ] Coffee toggle (keep PC awake)
+- [x] Coffee toggle (keep PC awake)
 - [ ] Media widget (Windows media session), file shelf
 - [ ] Color picker, screenshot / region snip
+- [x] Tray icon with Quit (added: there was no other way to close Wisp)
+
+**How the notch works (Phase 1, part 1):**
+- One fixed 480×220 window; a Win32 window region limits drawing and clicks to the visible shape, so the rest is click-through. The region grows before the expand animation and shrinks after the collapse ends.
+- Expand/collapse animates `clip-path` (no layout work): 400 ms open, 250 ms close, `cubic-bezier(0.2, 0, 0, 1)`, no bounce. Reduced-motion turns it off.
+- Fullscreen hide: a hidden watcher window registers as an appbar (`ABM_NEW` only, no space reserved, removed on quit) and gets `ABN_FULLSCREENAPP` from the shell. It also re-centers the notch on `WM_DISPLAYCHANGE`. No polling.
+- Notch never takes focus when shown. Timer runs one timeout to the end; its 1 s display tick only runs while the timer is running and the notch is on screen.
+
+**Idle after Phase 1 part 1 (2026-11-29, release build, collapsed, nothing running):** 0.03 % CPU, 160 MB private RAM (wisp.exe 5.6 MB + WebView2 155 MB). Better than the baseline because the window is smaller.
 
 ### Phase 2 — Alt+Space launcher (daily-use priority)
 Spotlight/Raycast-style single box that does many things. Own design and code.
