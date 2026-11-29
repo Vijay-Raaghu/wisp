@@ -349,3 +349,48 @@
   color: var(--fg);
   background: #ffffff0d;
 }
+
+/* Tray icons (apps' notification area, while Wisp replaces the taskbar) */
+.bar-tray {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-right: 2px;
+}
+.bar-tray-ico {
+  width: 28px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.bar-tray-ico:hover,
+.bar-tray-ico.on {
+  background: #ffffff14;
+}
+.bar-tray-ico img {
+  display: block;
+}
+.bar-tray-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.bar-tray-pop {
+  position: absolute;
+  bottom: 62px;
+  display: grid;
+  grid-template-columns: repeat(5, 32px);
+  gap: 2px;
+  padding: 6px;
+  background: #151517;
+  border-radius: 12px;
+  outline: 1px solid #ffffff17;
+  outline-offset: -1px;
+}
+.bar-tray-pop .bar-tray-ico {
+  width: 32px;
+}

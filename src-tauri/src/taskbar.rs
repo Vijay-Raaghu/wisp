@@ -20,8 +20,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
-    RegisterWindowMessageW, ShowWindow, EVENT_OBJECT_SHOW, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, WINEVENT_OUTOFCONTEXT, WM_APP,
+    FindWindowExW, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+    RegisterWindowMessageW, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, EVENT_OBJECT_SHOW, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, WINEVENT_OUTOFCONTEXT, WM_APP,
 };
 
 use crate::settings;
@@ -40,12 +40,21 @@ pub fn taskbar_created_msg() -> u32 {
     *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
 }
 
-/// Main taskbar plus the ones on other monitors.
+/// Explorer's main taskbar plus the ones on other monitors (never Wisp's
+/// own stand-in "Shell_TrayWnd" from tray.rs).
 fn tray_windows() -> Vec<HWND> {
     let mut out = Vec::new();
+    let me = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
     unsafe {
-        if let Ok(h) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
-            out.push(h);
+        let mut prev: Option<HWND> = None;
+        while let Ok(h) = FindWindowExW(None, prev, w!("Shell_TrayWnd"), PCWSTR::null()) {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != me {
+                out.push(h);
+                break;
+            }
+            prev = Some(h);
         }
         let mut prev: Option<HWND> = None;
         while let Ok(h) = FindWindowExW(None, prev, w!("Shell_SecondaryTrayWnd"), PCWSTR::null()) {
@@ -112,14 +121,19 @@ pub fn hide() {
             HOOK.store(h.0 as isize, Ordering::SeqCst);
         }
     }
+    // Stand in for its notification area so tray icons show on Wisp's bar.
+    crate::tray::ensure();
 }
 
 /// Show the taskbar again and put its auto-hide setting back.
 pub fn restore() {
     HIDDEN.store(false, Ordering::SeqCst);
     unhook();
+    crate::tray::stop(); // apps hand their icons back to Explorer
     for t in tray_windows() {
         unsafe {
+            // tray.rs sent it to the bottom of the stack; back on top.
+            let _ = SetWindowPos(t, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             let _ = ShowWindow(t, SW_SHOWNA);
         }
     }

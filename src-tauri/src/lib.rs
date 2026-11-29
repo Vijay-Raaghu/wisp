@@ -11,6 +11,7 @@ mod settings;
 mod shelf;
 mod startup;
 mod taskbar;
+mod tray;
 mod tools;
 mod voice;
 mod wallpaper;
@@ -119,6 +120,8 @@ pub fn run() {
             bar::bar_options,
             bar::bar_set_options,
             bar::bar_set_replace,
+            tray::bar_tray,
+            tray::bar_tray_click,
             bar::bar_start,
             bar::bar_windows_start,
             bar::bar_windows,
