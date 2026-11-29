@@ -1,3 +1,4 @@
+mod bar;
 mod clipboard;
 mod files;
 mod launcher;
@@ -104,7 +105,17 @@ pub fn run() {
             wallpaper::wall_current,
             wallpaper::wall_set_options,
             wallpaper::wall_add,
-            wallpaper::wall_open_folder
+            wallpaper::wall_open_folder,
+            bar::bar_set_region,
+            bar::bar_options,
+            bar::bar_set_options,
+            bar::bar_start,
+            bar::bar_windows,
+            bar::bar_activate,
+            bar::bar_close,
+            bar::bar_status,
+            bar::bar_volume,
+            bar::bar_quick_settings
         ])
         .setup(|app| {
             settings::init(app.handle());
@@ -116,6 +127,7 @@ pub fn run() {
             files::init(app.handle());
             watcher::start(app.handle().clone());
             wallpaper::init(app.handle());
+            bar::init(app.handle());
             tray(app.handle())?;
             Ok(())
         })
@@ -124,6 +136,7 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 wallpaper::stop(app); // the normal wallpaper shows again
+                bar::shutdown(); // give the reserved strip back
                 watcher::stop();
                 files::save_if_dirty();
             }

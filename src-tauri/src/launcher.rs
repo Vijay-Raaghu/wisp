@@ -83,27 +83,45 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
 /// Hotkey handler: open on the monitor with the cursor, or close if open.
 pub fn toggle(app: &AppHandle) {
+    open(app, false);
+}
+
+/// Start button on the island bar: the launcher as a Start panel above it.
+pub fn show_start(app: &AppHandle) {
+    open(app, true);
+}
+
+fn open(app: &AppHandle, start: bool) {
     let Some(win) = app.get_webview_window(LABEL) else { return };
     if win.is_visible().unwrap_or(false) {
         hide(&win);
         return;
     }
-    let mut cur = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut cur);
-    }
-    if let Ok(Some(m)) = win.monitor_from_point(cur.x as f64, cur.y as f64) {
-        let s = m.scale_factor();
-        let x = m.position().x + (m.size().width as i32 - (WIN_W * s) as i32) / 2;
-        let y = m.position().y + (m.size().height as f64 * 0.2) as i32;
+    let s = win.scale_factor().unwrap_or(1.0);
+    let anchor = if start { crate::bar::island_top_center() } else { None };
+    if let Some((cx, top)) = anchor {
+        // The panel's bottom edge (inside its shadow margin) just above the island.
+        let x = cx - (WIN_W * s / 2.0) as i32;
+        let y = top - (WIN_H * s) as i32 + (12.0 * s) as i32;
         let _ = win.set_position(PhysicalPosition::new(x, y));
+    } else {
+        let mut cur = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut cur);
+        }
+        if let Ok(Some(m)) = win.monitor_from_point(cur.x as f64, cur.y as f64) {
+            let ms = m.scale_factor();
+            let x = m.position().x + (m.size().width as i32 - (WIN_W * ms) as i32) / 2;
+            let y = m.position().y + (m.size().height as f64 * 0.2) as i32;
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        }
     }
     *SHOWN_AT.lock().unwrap() = Some(Instant::now());
     set_dormant(&win, false);
     let _ = win.show();
     let _ = win.set_focus();
     focus_page(&win);
-    let _ = win.emit("launcher-show", ());
+    let _ = win.emit("launcher-show", start);
 }
 
 // ---------- hotkey ----------
@@ -486,9 +504,27 @@ pub async fn launcher_icons(keys: Vec<String>) -> HashMap<String, String> {
 
 #[derive(Serialize)]
 pub struct Win {
-    hwnd: i64,
-    title: String,
-    exe: String,
+    pub hwnd: i64,
+    pub title: String,
+    pub exe: String,
+    pub minimized: bool,
+    /// Store apps: their AppUserModelID (their windows all belong to
+    /// ApplicationFrameHost, so the exe alone can't tell them apart).
+    pub aumid: Option<String>,
+}
+
+/// AppUserModelID set on a window (what the taskbar groups by).
+fn window_aumid(hwnd: HWND) -> Option<String> {
+    use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
+        let v = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let s = PropVariantToStringAlloc(&v).ok()?;
+        let id = take_pwstr(s);
+        (!id.is_empty()).then_some(id)
+    }
 }
 
 fn exe_of(hwnd: HWND) -> String {
@@ -529,7 +565,8 @@ unsafe extern "system" fn collect(hwnd: HWND, lp: LPARAM) -> BOOL {
         if exe.to_ascii_lowercase().ends_with("\\wisp.exe") {
             return TRUE;
         }
-        out.push(Win { hwnd: hwnd.0 as i64, title, exe });
+        let aumid = if exe.to_ascii_lowercase().ends_with("\\applicationframehost.exe") { window_aumid(hwnd) } else { None };
+        out.push(Win { hwnd: hwnd.0 as i64, title, exe, minimized: IsIconic(hwnd).as_bool(), aumid });
         TRUE
     }
 }

@@ -43,6 +43,8 @@ export default function Settings() {
   const [hotkey, setHotkey] = useState("");
   const [hotkeyInput, setHotkeyInput] = useState("");
   const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
+  const [bar, setBar] = useState<{ enabled: boolean; reserve: boolean } | null>(null);
+  const [barBusy, setBarBusy] = useState(false);
 
   const refresh = () => invoke<WallState>("wall_state").then(setWall).catch(() => {});
 
@@ -52,6 +54,7 @@ export default function Settings() {
       setHotkey(h.label);
       if (!h.ok) setHotkeyMsg(`${h.label} is used by another app. Pick another one.`);
     });
+    invoke<{ enabled: boolean; reserve: boolean }>("bar_options").then(setBar);
     const un = listen("wall-status", refresh);
     return () => {
       un.then((f) => f());
@@ -70,6 +73,18 @@ export default function Settings() {
     } finally {
       setBusy(false);
       refresh();
+    }
+  }
+
+  async function updateBar(patch: Partial<{ enabled: boolean; reserve: boolean }>) {
+    if (!bar) return;
+    const next = { ...bar, ...patch };
+    setBarBusy(true);
+    try {
+      await invoke("bar_set_options", { options: next });
+      setBar(next);
+    } finally {
+      setBarBusy(false);
     }
   }
 
@@ -173,6 +188,36 @@ export default function Settings() {
         </label>
         <p className="st-muted small">Always pauses when the PC is locked or the display is off.</p>
       </section>
+
+      {bar && (
+        <section className="st-card" aria-labelledby="bar-h">
+          <div className="st-row">
+            <div>
+              <h2 id="bar-h">Island taskbar</h2>
+              <p className="st-muted">
+                {bar.enabled
+                  ? "On: Wisp's bar floats above the Windows taskbar."
+                  : "Off. The Windows taskbar is never changed either way."}
+              </p>
+            </div>
+            <button
+              className={`switch${bar.enabled ? " on" : ""}`}
+              role="switch"
+              aria-checked={bar.enabled}
+              aria-label="Island taskbar"
+              disabled={barBusy}
+              onClick={() => updateBar({ enabled: !bar.enabled })}
+            >
+              <span />
+            </button>
+          </div>
+          <label className="st-check">
+            <input type="checkbox" checked={bar.reserve} disabled={barBusy} onChange={(e) => updateBar({ reserve: e.target.checked })} />
+            Keep maximized windows above the bar (reserves a strip of the screen)
+          </label>
+          <p className="st-muted small">Pin apps to the bar from the launcher with Ctrl+P. Right-click a bar button for its windows.</p>
+        </section>
+      )}
 
       <section className="st-card" aria-labelledby="key-h">
         <h2 id="key-h">Launcher hotkey</h2>

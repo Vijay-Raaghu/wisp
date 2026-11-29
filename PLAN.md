@@ -150,9 +150,19 @@ Spotlight/Raycast-style single box that does many things. Own design and code.
 The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pays off on 30/60 fps wallpapers, which is why 20 fps stays the default.
 
 ### Phase 4 — Start menu + taskbar polish
-- [ ] Custom Start menu with app groups the user defines
-- [ ] Taskbar/dock: own always-on-top bar, running-window icons, live previews, quick settings
-- [ ] Auto-hide in fullscreen, always-available restore of native taskbar
+- [ ] Custom Start menu with app groups the user defines (part 1: Start panel with pins, all apps A–Z, power row; user-made groups: part 2)
+- [ ] Taskbar/dock: own always-on-top bar, running-window icons, live previews, quick settings (part 1: island bar with running/pinned apps, volume, battery, clock, Windows quick settings; live previews + own quick-settings panel: part 2)
+- [x] Auto-hide in fullscreen, always-available restore of native taskbar (the native taskbar is never touched, by the user's choice)
+
+**Phase 4 part 1 (2026-11-29). Decisions: Island style; keep the Windows taskbar for now; Start opens from Wisp's button (Win key unchanged).**
+- Island bar (`bar.rs`, `src/bar`): its own window, off by default, created only while on (Settings → Island taskbar). Floats centered just above the Windows taskbar; a window region keeps everything except the island (and an open right-click menu) click-through.
+- "Keep maximized windows above the bar" reserves a 60 px bottom strip via the existing watcher appbar (`ABM_QUERYPOS`/`ABM_SETPOS`, so it stacks above the Windows taskbar). Released on Off and on quit. Checked: work area 1032 → 972 when on, back to 1032 after quit, re-reserved on next start.
+- Buttons: pinned apps (launcher pins, kind app; shared through localStorage) + running windows grouped by exe; Store apps grouped by their AppUserModelID (read from the window's property store) so they get their real icon. Click = focus; click again = minimize (uses the watcher's "last other foreground window"); several windows = cycle. Right-click menu: the app's windows (focus / close), New window, Unpin.
+- Window list updates from WinEvent hooks (destroy/show/hide, name change, foreground, minimize), debounced 120 ms, installed only while the bar is on. Volume via a Core Audio change callback on a parked thread; battery via `PBT_APMPOWERSTATUSCHANGE`. Clock re-renders once a minute.
+- Hides over real fullscreen apps (same check as the notch). Start button opens the launcher as a Start panel above the island (pins, all apps A–Z, Lock / Sleep / Restart / Shut down with a second click to confirm).
+- Checked on screen: bar appears, icons (incl. Store apps after the fix), Start panel, click Brave → front, click again → minimized, click → restored, strip reserve/release.
+
+**Idle with the island bar on (2026-11-29):** 0.04 % CPU, 244 MB private RAM (+~44 MB for the bar's renderer). Off: unchanged from Phase 3.
 
 ### Phase 5 — Voice commands
 - [ ] Offline, on-demand only (hold a key to talk; no always-listening mic)
