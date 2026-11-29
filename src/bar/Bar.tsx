@@ -77,6 +77,13 @@ function launch(l: Launch) {
   return l.kind === "app" ? invoke("launcher_open_app", { id: l.ref, admin: false }) : invoke("shelf_open", { path: l.ref });
 }
 
+/** An app's notification-area icon (shown while Wisp replaces the taskbar). */
+interface TrayIcon {
+  key: string;
+  tip: string;
+  icon: string | null;
+}
+
 /** Menu key for right-clicking the bar itself (not an app). */
 const BAR_MENU = "__bar";
 
@@ -96,6 +103,9 @@ export default function Bar() {
   const leaveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const previewRef = useRef<HTMLDivElement>(null);
   const qsRef = useRef<HTMLDivElement>(null);
+  const [tray, setTray] = useState<TrayIcon[]>([]); // apps' notification-area icons (replace mode)
+  const [trayMore, setTrayMore] = useState<{ right: number } | null>(null);
+  const trayRef = useRef<HTMLDivElement>(null);
   const sendTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const firstSeen = useRef(new Map<string, number>());
   const island = useRef<HTMLDivElement>(null);
@@ -131,6 +141,9 @@ export default function Bar() {
     invoke<{ replace: boolean }>("bar_options").then((o) => setReplacing(o.replace));
     const un1 = listen("bar-windows", loadWins);
     const un2 = listen("bar-status", loadStatus);
+    const loadTray = () => invoke<TrayIcon[]>("bar_tray").then(setTray);
+    loadTray();
+    const un3 = listen("bar-tray", loadTray);
     // Pins live in localStorage, shared with the launcher window.
     const onStorage = (e: StorageEvent) => e.key === PINS_KEY && setPins(loadPins() ?? []);
     window.addEventListener("storage", onStorage);
@@ -141,12 +154,14 @@ export default function Bar() {
       setMenu(null);
       setPreview(null);
       setQs(null);
+      setTrayMore(null);
     };
     window.addEventListener("blur", closeAll);
     return () => {
       window.removeEventListener("blur", closeAll);
       un1.then((f) => f());
       un2.then((f) => f());
+      un3.then((f) => f());
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("contextmenu", noMenu);
     };
@@ -204,7 +219,7 @@ export default function Bar() {
   // Clickable area = the island + whatever popup is open.
   const reportRegion = () => {
     const rects: [number, number, number, number][] = [];
-    for (const el of [island.current, popup.current, previewRef.current, qsRef.current]) {
+    for (const el of [island.current, popup.current, previewRef.current, qsRef.current, trayRef.current]) {
       if (!el) continue;
       const r = el.getBoundingClientRect();
       rects.push([r.left, r.top, r.width, r.height]);
@@ -304,6 +319,32 @@ export default function Bar() {
     savePins(next);
     setPins(next);
     setMenu(null);
+  }
+
+  /** One tray icon: clicks go to the app like the Windows tray would send them. */
+  function trayButton(t: TrayIcon) {
+    const click = (e: React.MouseEvent, button: "left" | "right" | "double") => {
+      e.preventDefault();
+      e.stopPropagation(); // not the bar's own right-click menu
+      setMenu(null);
+      setQs(null);
+      setTrayMore(null); // like Windows, the icons popup closes after a click
+      const dpr = window.devicePixelRatio || 1;
+      invoke("bar_tray_click", { key: t.key, button, x: Math.round(e.screenX * dpr), y: Math.round(e.screenY * dpr) });
+    };
+    return (
+      <button
+        key={t.key}
+        className="bar-tray-ico"
+        title={t.tip || undefined}
+        aria-label={t.tip || "Tray icon"}
+        onClick={(e) => click(e, "left")}
+        onDoubleClick={(e) => click(e, "double")}
+        onContextMenu={(e) => click(e, "right")}
+      >
+        {t.icon ? <img src={t.icon} width={16} height={16} alt="" draggable={false} /> : <span className="bar-tray-dot" />}
+      </button>
+    );
   }
 
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -417,6 +458,12 @@ export default function Bar() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {trayMore && tray.length > 0 && (
+        <div className="bar-tray-pop" ref={trayRef} style={{ right: trayMore.right }} role="group" aria-label="Tray icons">
+          {tray.map((t) => trayButton(t))}
         </div>
       )}
 
@@ -563,6 +610,25 @@ export default function Bar() {
         </div>
         <span className="bar-sep" />
         <div className="bar-status">
+          {tray.length > 0 && (
+            // Tray icons stay out of the bar: one ^ opens them, like Windows' hidden icons.
+            <button
+              className={`bar-tray-ico more${trayMore ? " on" : ""}`}
+              aria-label="Tray icons"
+              aria-expanded={!!trayMore}
+              title="Tray icons"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu(null);
+                setQs(null);
+                setTrayMore(trayMore ? null : { right: Math.max(8, window.innerWidth - r.right - 60) });
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+                <path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
           {vol !== null && (
             <button
               className="bar-stat"

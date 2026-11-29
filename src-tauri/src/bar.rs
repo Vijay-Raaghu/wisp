@@ -324,6 +324,13 @@ pub fn bar_close(hwnd: i64) {
     }
 }
 
+/// Tray icons were added, changed or removed (tray.rs).
+pub fn tray_changed() {
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to(LABEL, "bar-tray", ());
+    }
+}
+
 pub fn windows_changed() {
     if let Some(app) = APP.get() {
         let _ = app.emit_to(LABEL, "bar-windows", ());

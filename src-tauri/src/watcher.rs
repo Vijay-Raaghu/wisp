@@ -401,6 +401,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // Explorer restarted and made a new taskbar: hide that one too.
             if crate::taskbar::is_hidden() {
                 crate::taskbar::hide();
+                crate::tray::on_taskbar_created();
             }
             LRESULT(0)
         }
