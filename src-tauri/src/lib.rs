@@ -1,4 +1,5 @@
 mod clipboard;
+mod launcher;
 mod media;
 mod notch;
 mod notes;
@@ -7,19 +8,22 @@ mod shelf;
 mod tools;
 mod watcher;
 
-/// Tray icon with a Quit item: the only way to close Wisp for now.
+/// Tray icon: open the launcher (also works if Alt+Space is taken), quit.
 fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
 
+    let open = MenuItem::with_id(app, "launcher", "Open launcher (Alt+Space)", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Wisp", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&quit])?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
     let mut tray = TrayIconBuilder::with_id("wisp")
         .tooltip("Wisp")
         .menu(&menu)
         .on_menu_event(|app, e| {
             if e.id() == "quit" {
                 app.exit(0);
+            } else if e.id() == "launcher" {
+                launcher::toggle(app);
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -29,8 +33,23 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Only one Wisp at a time: a second copy would fight over the hotkey,
+/// clipboard listener and notch. The mutex lives as long as the process.
+fn already_running() -> bool {
+    use windows::core::w;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        let _ = CreateMutexW(None, true, w!("Local\\WispSingleInstance"));
+        GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if already_running() {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -59,13 +78,25 @@ pub fn run() {
             shelf::shelf_drag,
             shelf::shelf_pick,
             tools::tool_start,
-            tools::tool_copy_text
+            tools::tool_copy_text,
+            launcher::launcher_hide,
+            launcher::launcher_hotkey_ok,
+            launcher::launcher_apps,
+            launcher::launcher_open_app,
+            launcher::launcher_app_folder,
+            launcher::launcher_icons,
+            launcher::launcher_windows,
+            launcher::launcher_focus_window,
+            launcher::launcher_open_uri,
+            launcher::launcher_system,
+            launcher::launcher_notch
         ])
         .setup(|app| {
             clipboard::init(app.handle());
             shelf::init(app.handle());
             media::init(app.handle());
             notch::create(app.handle())?;
+            launcher::create(app.handle())?;
             watcher::start(app.handle().clone());
             tray(app.handle())?;
             Ok(())
