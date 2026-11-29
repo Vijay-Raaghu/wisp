@@ -124,7 +124,7 @@ export default function App() {
       flash(`Copied ${e.payload.hex}`);
     });
     // Commands from the launcher ("timer 10m", "coffee on").
-    const unCmd = listen<{ type: string; minutes?: number; on?: boolean }>("notch-command", (e) => {
+    const unCmd = listen<{ type: string; minutes?: number; on?: boolean; text?: string }>("notch-command", (e) => {
       const c = e.payload;
       if (c.type === "timer" && c.minutes) {
         timer.pick(c.minutes);
@@ -134,6 +134,8 @@ export default function App() {
         const on = c.on;
         invoke("set_coffee", { on }).then(() => setCoffee(on));
         flash(on ? "Coffee on" : "Coffee off");
+      } else if (c.type === "toast" && c.text) {
+        flash(c.text); // launcher plugin output
       }
     });
     // Push-to-talk (Rust): listening states, then what it did.

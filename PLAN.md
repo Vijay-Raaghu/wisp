@@ -100,7 +100,7 @@ Spotlight/Raycast-style single box that does many things. Own design and code.
 - [x] Result actions: Open, Run as admin, Open folder, Pin
 - [x] File index built once, updated by file-change events only
 - [x] Pin results, configurable hotkey
-- [ ] Plugin folder: one folder per extra command (later)
+- [x] Plugin folder: one folder per extra command (2026-11-29, see below)
 
 **Phase 2, part 1 (2026-11-29):**
 - Hotkey: `RegisterHotKey` on the existing watcher thread (no polling). Tray menu also has "Open launcher" in case Alt+Space is taken.
@@ -204,6 +204,14 @@ User asked for Wisp's bar to replace the Windows taskbar, not sit on top of it.
 - Checked: 15 icons arrived (WhatsApp needed a fix: GUID icons send updates without a window handle), right-click on Wisp's own icon opened its tray menu and "Settings…" worked, left-click on WhatsApp opened its window. Switching back gave Explorer all icons. Apps that ignore "TaskbarCreated" (here NVIDIA and two HP helpers) only appear after they restart.
 
 **Idle with the bar replacing the taskbar (tray host on):** 0.03 % CPU, 250 MB private RAM.
+### Launcher plugins (2026-11-29)
+- [x] `plugins.rs`: one folder per command in `Documents\Wisp Plugins`, each with a `plugin.json`: `name`, optional `keyword`, `description`, `icon` (image in the folder), and either `open` (link, file or folder) or `run` + `args` (program started in the plugin's folder, console hidden unless `window: true`). `{query}` = text typed after the keyword (URL-encoded inside links), `%VARS%` expanded. `output: "notch"` shows the first printed line in the notch, `"copy"` copies it (30 s limit, then the program is stopped). `confirm: true` asks for a second Enter.
+- Launcher: plugins match by name or keyword; "yt cats" runs YouTube search with "cats"; picking a plugin that needs text fills in "yt " first. A broken plugin.json shows as a result with the error ("Can't load: …"), Enter opens the folder. "Wisp plugins folder" result and Settings → Launcher plugins → "Open plugins folder" create the folder the first time with a README and three examples (YouTube search, Downloads folder, copy today's date).
+- Nothing runs in the background: the folder is read when the launcher opens; waiting for an output plugin blocks a short-lived thread in the kernel (no polling).
+- Checked on screen: folder created with examples; "date" → notch "Copied: 2026-11-29"; "yt" → Enter fills "yt ", "yt lofi beats" → "Search YouTube: lofi beats"; broken JSON → error shown; "Downloads folder" opened Explorer at Downloads.
+
+**Idle with plugins (launcher closed):** 0.05 % CPU, 251 MB private RAM (unchanged).
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

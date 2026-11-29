@@ -338,6 +338,19 @@ export default function Settings() {
         {hotkeyMsg && <p className="st-muted small">{hotkeyMsg}</p>}
       </section>
 
+      <section className="st-card" aria-labelledby="plugins-h">
+        <h2 id="plugins-h">Launcher plugins</h2>
+        <p className="st-muted">
+          Add your own launcher commands: one folder each in Documents\Wisp Plugins, with a plugin.json that opens a link or
+          runs a program. The folder starts with a README and three examples.
+        </p>
+        <div className="st-row tight">
+          <button className="st-btn" onClick={() => invoke("plugins_open_folder")}>
+            Open plugins folder
+          </button>
+        </div>
+      </section>
+
       {voice && (
         <section className="st-card" aria-labelledby="voice-h">
           <div className="st-row">

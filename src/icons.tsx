@@ -102,6 +102,11 @@ export const Crop = ({ size }: P) => (
     <path d="M4.5 1.5v9.5a.5.5 0 0 0 .5.5h9.5M1.5 4.5H11a.5.5 0 0 1 .5.5v9.5" />
   </svg>
 );
+export const Puzzle = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M3 5.5h2.5a1.5 1.5 0 1 1 3 0H11V8a1.5 1.5 0 1 1 0 3v2H3z" />
+  </svg>
+);
 export const FileIcon = ({ size }: P) => (
   <svg {...base(size)}>
     <path d="M4 1.75h5l3 3v9.5H4zM9 1.75v3h3" />
