@@ -111,6 +111,7 @@ pub fn run() {
             bar::bar_options,
             bar::bar_set_options,
             bar::bar_start,
+            bar::bar_windows_start,
             bar::bar_windows,
             bar::bar_activate,
             bar::bar_close,

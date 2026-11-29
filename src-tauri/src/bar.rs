@@ -234,6 +234,23 @@ pub fn bar_start(app: AppHandle) {
     crate::launcher::show_start(&app);
 }
 
+/// Open the normal Windows Start menu (exactly like tapping the Win key).
+#[tauri::command]
+pub fn bar_windows_start() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LWIN,
+    };
+    let key = |up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: VK_LWIN, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() },
+        },
+    };
+    unsafe {
+        SendInput(&[key(false), key(true)], size_of::<INPUT>() as i32);
+    }
+}
+
 // ---------- windows ----------
 
 #[derive(Serialize)]
