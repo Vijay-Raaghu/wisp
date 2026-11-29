@@ -383,6 +383,71 @@ fn stop_volume_watch() {
     }
 }
 
+/// Volume slider in the quick settings panel (0..1).
+#[tauri::command]
+pub fn bar_set_volume(level: f32) {
+    unsafe {
+        if let Some(ep) = endpoint() {
+            let _ = ep.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null());
+            if level > 0.0 {
+                let _ = ep.SetMute(false, std::ptr::null());
+            }
+        }
+    }
+}
+
+// ---------- live previews (DWM thumbnails) ----------
+
+static THUMBS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+#[derive(Deserialize)]
+pub struct PreviewSlot {
+    hwnd: i64,
+    rect: [f64; 4], // logical px inside the bar window
+}
+
+/// Show live thumbnails of windows in the given slots. DWM draws them (and
+/// keeps them live) itself, so this costs Wisp nothing per frame.
+#[tauri::command]
+pub fn bar_preview_show(window: WebviewWindow, slots: Vec<PreviewSlot>) {
+    use windows::Win32::Graphics::Dwm::*;
+    bar_preview_hide();
+    let Ok(dest) = window.hwnd() else { return };
+    let s = window.scale_factor().unwrap_or(1.0);
+    let mut thumbs = THUMBS.lock().unwrap();
+    for slot in slots {
+        unsafe {
+            let Ok(id) = DwmRegisterThumbnail(dest, HWND(slot.hwnd as *mut _)) else { continue };
+            let [x, y, w, h] = slot.rect.map(|v| (v * s).round() as i32);
+            // Fit the source inside the slot, keeping its shape.
+            let src = DwmQueryThumbnailSourceSize(id).unwrap_or(windows::Win32::Foundation::SIZE { cx: w, cy: h });
+            let k = (w as f64 / src.cx.max(1) as f64).min(h as f64 / src.cy.max(1) as f64);
+            let (tw, th) = ((src.cx as f64 * k) as i32, (src.cy as f64 * k) as i32);
+            let (tx, ty) = (x + (w - tw) / 2, y + (h - th) / 2);
+            let props = DWM_THUMBNAIL_PROPERTIES {
+                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY | DWM_TNP_OPACITY,
+                rcDestination: RECT { left: tx, top: ty, right: tx + tw, bottom: ty + th },
+                opacity: 255,
+                fVisible: true.into(),
+                fSourceClientAreaOnly: false.into(),
+                ..Default::default()
+            };
+            let _ = DwmUpdateThumbnailProperties(id, &props);
+            thumbs.push(id);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn bar_preview_hide() {
+    use windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail;
+    for id in THUMBS.lock().unwrap().drain(..) {
+        unsafe {
+            let _ = DwmUnregisterThumbnail(id);
+        }
+    }
+}
+
 // ---------- pins ----------
 
 #[derive(Serialize)]
