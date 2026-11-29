@@ -124,12 +124,30 @@ Spotlight/Raycast-style single box that does many things. Own design and code.
 **Idle after Phase 2 (2026-11-29, release, file index loaded + 6 watchers):** 0.01 % CPU, 213 MB private RAM (WebView processes vary ±15 MB between runs; wisp.exe itself 11 MB).
 
 ### Phase 3 — Live wallpaper (heaviest, needs guardrails)
-- [ ] Play MP4/WebM/GIF behind desktop icons (WorkerW technique)
-- [ ] Hardware video decoding, capped at 15–24 fps by default
-- [ ] Auto-pause: any maximized/fullscreen window, games, battery power, screen lock
-- [ ] Wallpaper library folder + simple picker in settings
-- [ ] One-click "back to static wallpaper"
-- [ ] Measure CPU/GPU while playing and note it here
+- [x] Play MP4/WebM/GIF behind desktop icons (WorkerW technique; 24H2+ layout inside Progman checked on this PC, older top-level WorkerW path untested)
+- [x] Hardware video decoding, capped at 15–24 fps by default (20 fps default; 15/20/24/30/own rate)
+- [x] Auto-pause: any maximized/fullscreen window, games, battery power, screen lock (+ display off)
+- [x] Wallpaper library folder + simple picker in settings
+- [x] One-click "back to static wallpaper"
+- [x] Measure CPU/GPU while playing and note it here
+
+**Phase 3 notes (2026-11-29):**
+- Player = a WebView window made a child of the shell's desktop window, placed right below the icon layer (SHELLDLL_DefView). Created only when the live wallpaper is on, destroyed when off. Your Windows wallpaper setting is never written: "Off" (and quitting Wisp) destroys the window and redraws the desktop. Checked: registry wallpaper path/style/type identical before and after; normal wallpaper visible after Off and after quit; it resumes by itself on the next start if it was left on.
+- Video decodes in Chromium (GPU where the codec allows); with a cap, frames are copied to a canvas at the cap rate and the `<video>` itself is `display:none`. GIFs use `<img>`.
+- Pause signals, all events: window hooks (foreground/minimize/show/hide/location, only installed while the wallpaper is on, debounced 250 ms), `WM_POWERBROADCAST` (AC/DC, display state), `WM_WTSSESSION_CHANGE` (lock). Click-through overlays (WS_EX_TRANSPARENT, e.g. Game Bar / capture frames) don't count as covering. Checked: playing → paused at 0.01 % CPU when a window covered the screen. Battery / lock / display-off paths are wired but not tested on screen.
+- Library: `Videos\Wisp Wallpapers` (asset protocol scope limited to that folder); "Add video or GIF…" copies files in. Test clips there: `Wisp test loop.webm` (VP8 720p 24 fps, made locally with WebCodecs) and `.gif`.
+- New Settings window (tray → Settings…, or "settings" in the launcher): live wallpaper on/off, library, fps, pause options, launcher hotkey. Exists only while open.
+
+**Measured while playing `Wisp test loop.webm` (720p, 24 fps, VP8) on this laptop:**
+
+| Mode | Wisp CPU (all 12 cores) | Wisp GPU (all engines) | RAM private |
+|---|---|---|---|
+| 20 fps cap (canvas) | 1.9 % (GPU process 0.75, player 0.98) | — | — |
+| Video's own rate (24 fps) | 1.7 % (GPU process 0.82, player 0.74) | ~8 % | ~318 MB total (+~100 MB while on) |
+| Paused (window covers screen) | 0.01 % | — | — |
+| Off | 0.03 % idle, 200 MB (same as Phase 2) | — | — |
+
+The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pays off on 30/60 fps wallpapers, which is why 20 fps stays the default.
 
 ### Phase 4 — Start menu + taskbar polish
 - [ ] Custom Start menu with app groups the user defines

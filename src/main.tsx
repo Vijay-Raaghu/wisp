@@ -3,11 +3,16 @@ import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import Launcher from "./launcher/Launcher";
+import Settings from "./settings/Settings";
+import Wallpaper from "./wallpaper/Wallpaper";
 import "./App.css";
 
-// One bundle, two windows: the notch and the Alt+Space launcher.
-const isLauncher = getCurrentWindow().label === "launcher";
+// One bundle, several windows: picked by the window's label.
+const label = getCurrentWindow().label;
+const View = { launcher: Launcher, settings: Settings, wallpaper: Wallpaper }[label] ?? App;
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>{isLauncher ? <Launcher /> : <App />}</React.StrictMode>,
+  <React.StrictMode>
+    <View />
+  </React.StrictMode>,
 );

@@ -5,8 +5,10 @@ mod media;
 mod notch;
 mod notes;
 mod power;
+mod settings;
 mod shelf;
 mod tools;
+mod wallpaper;
 mod watcher;
 
 /// Tray icon: open the launcher (also works if Alt+Space is taken), quit.
@@ -14,9 +16,10 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
 
-    let open = MenuItem::with_id(app, "launcher", "Open launcher (Alt+Space)", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "launcher", "Open launcher", true, None::<&str>)?;
+    let prefs = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Wisp", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &prefs, &quit])?;
     let mut tray = TrayIconBuilder::with_id("wisp")
         .tooltip("Wisp")
         .menu(&menu)
@@ -25,6 +28,8 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                 app.exit(0);
             } else if e.id() == "launcher" {
                 launcher::toggle(app);
+            } else if e.id() == "settings" {
+                settings::open(app);
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -93,9 +98,16 @@ pub fn run() {
             launcher::launcher_focus_window,
             launcher::launcher_open_uri,
             launcher::launcher_system,
-            launcher::launcher_notch
+            launcher::launcher_notch,
+            settings::open_settings,
+            wallpaper::wall_state,
+            wallpaper::wall_current,
+            wallpaper::wall_set_options,
+            wallpaper::wall_add,
+            wallpaper::wall_open_folder
         ])
         .setup(|app| {
+            settings::init(app.handle());
             clipboard::init(app.handle());
             shelf::init(app.handle());
             media::init(app.handle());
@@ -103,13 +115,15 @@ pub fn run() {
             launcher::create(app.handle())?;
             files::init(app.handle());
             watcher::start(app.handle().clone());
+            wallpaper::init(app.handle());
             tray(app.handle())?;
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building Wisp")
-        .run(|_app, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                wallpaper::stop(app); // the normal wallpaper shows again
                 watcher::stop();
                 files::save_if_dirty();
             }

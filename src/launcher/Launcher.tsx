@@ -290,6 +290,20 @@ export default function Launcher() {
         });
       }
       for (const a of quick(q)) out.push(quickItem(a));
+      if (!empty) {
+        const s = Math.max(score(q, "Wisp settings") ?? -1, score(q, "Live wallpaper") ?? -1, score(q, "preferences") ?? -1);
+        if (s >= 0) {
+          out.push({
+            key: "wisp-settings",
+            title: "Wisp settings",
+            subtitle: "Live wallpaper, launcher hotkey",
+            badge: "Wisp",
+            glyph: <span className="glyph">⚙</span>,
+            rank: s + 60,
+            run: () => invoke("open_settings").then(hide),
+          });
+        }
+      }
     }
 
     if (!mode || mode === "a") {
