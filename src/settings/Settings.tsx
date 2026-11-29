@@ -36,6 +36,13 @@ const FPS: [number, string][] = [
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)} MB`;
 
 /** Wisp settings: its own window, created when opened and gone when closed. */
+interface StartupState {
+  enabled: boolean;
+  current: boolean;
+  devBuild: boolean;
+  path: string;
+}
+
 interface VoiceOptions {
   enabled: boolean;
   hotkey: string;
@@ -56,6 +63,8 @@ export default function Settings() {
   const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
   const [bar, setBar] = useState<{ enabled: boolean; reserve: boolean } | null>(null);
   const [barBusy, setBarBusy] = useState(false);
+  const [startup, setStartup] = useState<StartupState | null>(null);
+  const [startupMsg, setStartupMsg] = useState<string | null>(null);
   const [voice, setVoice] = useState<VoiceState | null>(null);
   const [voiceKey, setVoiceKey] = useState("");
   const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
@@ -69,6 +78,7 @@ export default function Settings() {
       if (!h.ok) setHotkeyMsg(`${h.label} is used by another app. Pick another one.`);
     });
     invoke<{ enabled: boolean; reserve: boolean }>("bar_options").then(setBar);
+    invoke<StartupState>("startup_state").then(setStartup);
     invoke<VoiceState>("voice_options").then((v) => {
       setVoice(v);
       if (!v.ok) setVoiceMsg(`${v.hotkey} is used by another app. Pick another one.`);
@@ -103,6 +113,16 @@ export default function Settings() {
       setBar(next);
     } finally {
       setBarBusy(false);
+    }
+  }
+
+  async function toggleStartup() {
+    if (!startup) return;
+    setStartupMsg(null);
+    try {
+      setStartup(await invoke<StartupState>("startup_set", { on: !(startup.enabled && startup.current) }));
+    } catch (e) {
+      setStartupMsg(String(e));
     }
   }
 
@@ -146,6 +166,38 @@ export default function Settings() {
   return (
     <main className="st">
       <h1>Wisp settings</h1>
+
+      {startup && (
+        <section className="st-card" aria-labelledby="startup-h">
+          <div className="st-row">
+            <div>
+              <h2 id="startup-h">Start with Windows</h2>
+              <p className="st-muted">
+                {startup.enabled && startup.current
+                  ? "On: Wisp starts when you sign in."
+                  : startup.enabled
+                    ? "On, but for another copy of Wisp. Turn it on here to use this one."
+                    : "Off. Start Wisp from the Start menu when you want it."}
+              </p>
+            </div>
+            <button
+              className={`switch${startup.enabled && startup.current ? " on" : ""}`}
+              role="switch"
+              aria-checked={startup.enabled && startup.current}
+              aria-label="Start with Windows"
+              onClick={toggleStartup}
+            >
+              <span />
+            </button>
+          </div>
+          {startup.devBuild && (
+            <p className="st-hint">This is a development build. Install Wisp first so startup points at the installed copy.</p>
+          )}
+          {startup.enabled && !startup.current && <p className="st-muted small">Now starts: {startup.path}</p>}
+          {startupMsg && <p className="st-error">{startupMsg}</p>}
+          <p className="st-muted small">You can also switch it off in Task Manager → Startup apps. Uninstalling Wisp removes it.</p>
+        </section>
+      )}
 
       <section className="st-card" aria-labelledby="wall-h">
         <div className="st-row">

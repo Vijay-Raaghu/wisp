@@ -189,6 +189,12 @@ The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pay
 
 **Idle with voice on (not in use) and the island bar on:** 0.01 % CPU, 253 MB private RAM (unchanged).
 
+### After Phase 5 — Daily use (2026-11-29)
+- [x] App icon: the Wisp flame (source `src-tauri/icons/wisp.svg`, set generated with `bun tauri icon`), replacing the Tauri default.
+- [x] Installer: `bun run tauri build` makes `src-tauri/target/release/bundle/nsis/Wisp_<version>_x64-setup.exe` (~1.8 MB, NSIS, per-user, no admin). Installs to `%LOCALAPPDATA%\Wisp`, adds Start menu + desktop shortcuts and an Installed apps entry. Settings/data stay in `%LOCALAPPDATA%\com.wisp.app`.
+- [x] Start with Windows (`startup.rs`): Settings switch, off by default. On = one value `Wisp` under `HKCU\...\CurrentVersion\Run` pointing at the running exe (also clears Task Manager's "disabled" mark); off = removes it. Settings warns if the entry points at another copy or if this is a dev build. The uninstaller removes the entry (`src-tauri/windows/hooks.nsh`).
+- Note: Claude Code runs inside the Claude app's MSIX sandbox, so anything it launches writes AppData/HKCU into `%LOCALAPPDATA%\Packages\Claude_*\LocalCache` instead of the real locations. The user installs with `scripts/install-wisp.cmd` (double-click in Explorer), which copies those test-time settings over if the user has none, then runs the installer.
+- Checked: silent install/uninstall (in the sandbox) created and removed the files, shortcuts and Installed apps entry; installed Wisp ran from the Start menu shortcut with the new icon; the Settings switch wrote the right Run value and removed it again.
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

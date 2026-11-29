@@ -9,6 +9,7 @@ mod power;
 mod qs;
 mod settings;
 mod shelf;
+mod startup;
 mod tools;
 mod voice;
 mod wallpaper;
@@ -127,7 +128,9 @@ pub fn run() {
             qs::qs_set_radio,
             qs::qs_set_brightness,
             voice::voice_options,
-            voice::voice_set_options
+            voice::voice_set_options,
+            startup::startup_state,
+            startup::startup_set
         ])
         .setup(|app| {
             settings::init(app.handle());
