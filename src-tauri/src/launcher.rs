@@ -35,6 +35,7 @@ const ICON_PX: i32 = 48;
 /// Focus juggling right after opening (e.g. from the tray menu) is ignored.
 const OPEN_GRACE: Duration = Duration::from_millis(400);
 static SHOWN_AT: Mutex<Option<Instant>> = Mutex::new(None);
+static HIDDEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 // ---------- window ----------
 
@@ -88,6 +89,11 @@ pub fn toggle(app: &AppHandle) {
 
 /// Start button on the island bar: the launcher as a Start panel above it.
 pub fn show_start(app: &AppHandle) {
+    // Pressing Start while the panel is open: the click on the bar already
+    // hid it (it lost focus), so don't open it straight back up.
+    if HIDDEN_AT.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+        return;
+    }
     open(app, true);
 }
 
@@ -261,6 +267,7 @@ fn hide(win: &WebviewWindow) {
         return;
     }
     let _ = win.hide();
+    *HIDDEN_AT.lock().unwrap() = Some(Instant::now());
     set_dormant(win, true);
 }
 
