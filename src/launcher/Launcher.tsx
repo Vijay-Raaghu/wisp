@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { calc, convert, quick, score, SETTINGS, type Quick } from "./search";
-import { Clip, Cup, FileIcon, Folder, Note, Pin, Reset } from "../icons";
+import { Clip, Cup, FileIcon, Folder, Note, Pin, Puzzle, Reset } from "../icons";
 import StartGrid, { gridIconKeys, loadGroups, saveGroups, type StartGroup } from "./StartGrid";
 import "./launcher.css";
 
@@ -33,6 +33,17 @@ interface FilesResult {
   state: "building" | "ready";
   count: number;
   hits: FileHit[];
+}
+/** A folder in Documents\Wisp Plugins (plugins.rs). */
+interface PluginEntry {
+  id: string;
+  name: string;
+  keyword: string | null;
+  description: string | null;
+  icon: string | null;
+  takesQuery: boolean;
+  confirm: boolean;
+  error: string | null;
 }
 /** What a pin remembers, enough to rebuild its action without the source list. */
 interface PinRef {
@@ -123,6 +134,7 @@ export default function Launcher() {
   const [usage, setUsage] = useState(loadUsage);
   const [pins, setPins] = useState<PinRef[]>(loadPins);
   const [files, setFiles] = useState<FilesResult | null>(null);
+  const [plugins, setPlugins] = useState<PluginEntry[]>([]);
   const [filesReady, setFilesReady] = useState(false);
   const [hotkey, setHotkey] = useState("Alt+Space");
   const [notice, setNotice] = useState<string | null>(null);
@@ -148,6 +160,7 @@ export default function Launcher() {
       setConfirmKey(null);
       invoke<AppEntry[]>("launcher_apps").then(setApps).catch(() => {});
       invoke<WinEntry[]>("launcher_windows").then(setWins).catch(() => {});
+      invoke<PluginEntry[]>("plugins_list").then(setPlugins).catch(() => {});
       invoke<{ label: string; ok: boolean }>("launcher_hotkey").then((h) => setHotkey(h.label)).catch(() => {});
       requestAnimationFrame(() => input.current?.focus());
     };
@@ -304,6 +317,7 @@ export default function Launcher() {
         });
       }
       for (const a of quick(q)) out.push(quickItem(a));
+      if (!empty) out.push(...pluginItems(q, boost));
       if (!empty) {
         const s = Math.max(score(q, "Wisp settings") ?? -1, score(q, "Live wallpaper") ?? -1, score(q, "preferences") ?? -1);
         if (s >= 0) {
@@ -457,7 +471,7 @@ export default function Launcher() {
     }
 
     return out.sort((x, y) => y.rank - x.rank).slice(0, MAX_RESULTS);
-  }, [q, mode, web, apps, wins, clips, usage, pins, files, startMode]);
+  }, [q, mode, web, apps, wins, clips, usage, pins, files, startMode, plugins]);
 
   // Keep the selection in range and in view.
   useEffect(() => setSel(0), [query]);
@@ -494,6 +508,71 @@ export default function Launcher() {
       });
     });
   }, [items, icons]);
+
+  /** Plugins whose keyword starts the query ("yt cats") or whose name matches. */
+  function pluginItems(text: string, boost: (key: string) => number): Item[] {
+    const out: Item[] = [];
+    const [, first = "", rest] = text.trimStart().match(/^(\S+)(?:\s+([\s\S]*))?$/) ?? [];
+    const openFolder = () => invoke("plugins_open_folder").then(hide).catch((e) => flash(String(e)));
+    const runPlugin = (p: PluginEntry, query: string) =>
+      invoke("plugins_run", { id: p.id, query })
+        .then(hide)
+        .catch((e) => flash(String(e)));
+    for (const p of plugins) {
+      const key = `plugin:${p.id}`;
+      const base = {
+        key,
+        badge: "Plugin",
+        image: p.icon ?? undefined,
+        glyph: <Puzzle size={16} />,
+        confirm: p.confirm,
+      };
+      if (p.error) {
+        const s = score(text, p.name);
+        if (s !== null) {
+          out.push({ ...base, title: p.name, subtitle: `Can't load: ${p.error}`, rank: s - 40, confirm: false, run: openFolder, hint: "↵ Open folder" });
+        }
+        continue;
+      }
+      if (p.keyword && first.toLowerCase() === p.keyword && (rest !== undefined || !p.takesQuery)) {
+        const arg = (rest ?? "").trim();
+        out.push({
+          ...base,
+          title: arg ? `${p.name}: ${arg}` : p.name,
+          subtitle: p.takesQuery && !arg ? `Type what comes after “${p.keyword} ”` : p.description ?? undefined,
+          rank: 4500,
+          run: () => (p.takesQuery && !arg ? setQuery(`${p.keyword} `) : runPlugin(p, arg)),
+        });
+        continue;
+      }
+      const s = Math.max(score(text, p.name) ?? -1, p.keyword ? (score(text, p.keyword) ?? -1) - 20 : -1);
+      if (s < 0) continue;
+      // Needs text: Enter fills in the keyword instead of running it empty.
+      const fill = p.takesQuery && p.keyword;
+      out.push({
+        ...base,
+        title: p.name,
+        subtitle: p.description ?? (p.keyword ? `Keyword: ${p.keyword}` : undefined),
+        rank: s + boost(key),
+        confirm: fill ? false : p.confirm,
+        hint: fill ? `↵ Type ${p.keyword} …` : undefined,
+        run: () => (fill ? setQuery(`${p.keyword} `) : runPlugin(p, "")),
+      });
+    }
+    const s = Math.max(score(text, "Wisp plugins") ?? -1, score(text, "plugins folder") ?? -1);
+    if (s >= 0) {
+      out.push({
+        key: "plugins-folder",
+        title: "Wisp plugins folder",
+        subtitle: "Add your own launcher commands",
+        badge: "Wisp",
+        glyph: <Puzzle size={16} />,
+        rank: s + 40,
+        run: openFolder,
+      });
+    }
+    return out;
+  }
 
   function quickItem(a: Quick): Item {
     switch (a.kind) {

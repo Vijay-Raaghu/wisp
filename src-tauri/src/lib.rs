@@ -5,6 +5,7 @@ mod launcher;
 mod media;
 mod notch;
 mod notes;
+mod plugins;
 mod power;
 mod qs;
 mod settings;
@@ -110,6 +111,9 @@ pub fn run() {
             launcher::launcher_open_uri,
             launcher::launcher_system,
             launcher::launcher_notch,
+            plugins::plugins_list,
+            plugins::plugins_run,
+            plugins::plugins_open_folder,
             settings::open_settings,
             wallpaper::wall_state,
             wallpaper::wall_current,
