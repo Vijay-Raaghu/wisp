@@ -4,7 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { COLLAPSED, EXPANDED, reducedMotion, setRegion, takeFocus } from "./notch";
 import { format, remainingOf, useTimer, type Timer } from "./timer";
-import { Clip, Cup, Home as HomeIcon, Note, Pipette, Tray } from "./icons";
+import { BatteryIcon, Clip, Cup, Home as HomeIcon, Note, Pipette, Tray } from "./icons";
+import { useClock } from "./useClock";
 import Home from "./Home";
 import ClipboardTab from "./ClipboardTab";
 import NotesTab from "./NotesTab";
@@ -16,6 +17,26 @@ import "./App.css";
 const CLOSE_DELAY = 200; // ms grace before collapsing, so brushing the edge doesn't flicker
 const DRAG_LEAVE_DELAY = 500; // a file drag that leaves gets longer to come back
 const TOAST_MS = 2500;
+
+interface Power {
+  hasBattery: boolean;
+  battery: number;
+  charging: boolean;
+}
+
+/** Battery level and charger state; Rust sends "power-status" when either changes. */
+function usePower() {
+  const [power, setPower] = useState<Power | null>(null);
+  useEffect(() => {
+    const load = () => invoke<Power>("bar_status").then(setPower).catch(() => {});
+    load();
+    const un = listen("power-status", load);
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+  return power;
+}
 
 type Tab = "home" | "clipboard" | "notes" | "shelf" | "tools";
 const TABS: { id: Tab; label: string; Icon: typeof HomeIcon }[] = [
@@ -55,6 +76,8 @@ export default function App() {
   const timer = useTimer(visible);
   const media = useMedia();
   const shelf = useShelf();
+  const power = usePower();
+  const now = useClock();
 
   useEffect(() => {
     const un = listen<boolean>("notch-visible", (e) => setVisible(e.payload));
@@ -216,7 +239,15 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <Status timer={timer} coffee={coffee} media={media} shelfCount={shelf.length} toast={toast} />
+        <Status
+          timer={timer}
+          coffee={coffee}
+          media={media}
+          shelfCount={shelf.length}
+          toast={toast}
+          power={power}
+          now={now}
+        />
         <span />
       </div>
       <div className="body" aria-hidden={!open} inert={!open}>
@@ -237,20 +268,27 @@ function Status({
   media,
   shelfCount,
   toast,
+  power,
+  now,
 }: {
   timer: Timer;
   coffee: boolean;
   media: Media | null;
   shelfCount: number;
   toast: string | null;
+  power: Power | null;
+  now: Date;
 }) {
   const { s } = timer;
   let right = "";
   if (s.status === "running" || s.status === "paused") right = format(remainingOf(s));
   if (s.status === "done") right = "Time's up";
   if (toast) right = toast;
+  const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
+  const showBattery = power?.hasBattery && !toast; // a toast borrows the battery's spot for a moment
   return (
     <div className="status">
+      <span className="pill-clock">{time}</span>
       <span className="status-left">
         {media?.playing && media.art && <img className="pill-art" src={media.art} alt="" draggable={false} />}
         {coffee && (
@@ -265,9 +303,20 @@ function Status({
           </span>
         )}
       </span>
-      <span className={`strip-time${s.status === "paused" ? " paused" : ""}${s.status === "done" ? " done" : ""}`}>
-        {s.pomodoro && s.status !== "idle" && s.status !== "done" && <span className={`phase ${s.phase}`} aria-hidden />}
-        {right}
+      <span className="pill-right">
+        <span className={`strip-time${s.status === "paused" ? " paused" : ""}${s.status === "done" ? " done" : ""}`}>
+          {s.pomodoro && s.status !== "idle" && s.status !== "done" && <span className={`phase ${s.phase}`} aria-hidden />}
+          {right}
+        </span>
+        {showBattery && (
+          <span
+            className={`pill-battery${power.charging ? " charging" : power.battery <= 20 ? " low" : ""}`}
+            aria-label={`Battery ${power.battery}%${power.charging ? ", charging" : ""}`}
+          >
+            <BatteryIcon level={power.battery} charging={power.charging} />
+            {power.battery}%
+          </span>
+        )}
       </span>
     </div>
   );

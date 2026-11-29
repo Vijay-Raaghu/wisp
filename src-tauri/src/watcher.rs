@@ -378,6 +378,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
             crate::bar::status_changed(); // battery % or charger changed
+            if let Some(app) = APP.get() {
+                use tauri::Emitter;
+                let _ = app.emit_to(notch::LABEL, "power-status", ());
+            }
             LRESULT(1)
         }
         WM_POWERBROADCAST if wp.0 as u32 == PBT_POWERSETTINGCHANGE => {

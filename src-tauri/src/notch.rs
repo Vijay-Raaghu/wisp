@@ -13,7 +13,7 @@ pub const LABEL: &str = "notch";
 const WIN_W: f64 = 500.0;
 const WIN_H: f64 = 300.0;
 /// Collapsed pill, must match `COLLAPSED` in src/notch.ts.
-const PILL_W: f64 = 200.0;
+const PILL_W: f64 = 240.0;
 const PILL_H: f64 = 32.0;
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {

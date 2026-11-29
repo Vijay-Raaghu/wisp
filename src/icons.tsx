@@ -107,3 +107,13 @@ export const FileIcon = ({ size }: P) => (
     <path d="M4 1.75h5l3 3v9.5H4zM9 1.75v3h3" />
   </svg>
 );
+
+/** Battery outline with a fill for the level; a bolt overlays it while charging. */
+export const BatteryIcon = ({ level, charging }: { level: number; charging: boolean }) => (
+  <svg width="22" height="12" viewBox="0 0 22 12" aria-hidden>
+    <rect x="0.75" y="0.75" width="17" height="10.5" rx="3" fill="none" stroke="currentColor" strokeWidth="1.3" />
+    <rect className="lvl" x="2.5" y="2.5" width={Math.max(1.5, (Math.min(100, level) / 100) * 13.5)} height="7" rx="1.5" />
+    <rect x="18.8" y="4" width="1.8" height="4" rx="0.9" fill="currentColor" />
+    {charging && <path d="M10.2 1.6 6.6 6.5h2.6L8.1 10.4l3.6-4.9H9.1z" fill="#000" stroke="#000" strokeWidth="0.6" strokeLinejoin="round" />}
+  </svg>
+);
