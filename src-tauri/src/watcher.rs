@@ -33,6 +33,8 @@ use crate::notch;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static WATCHER: AtomicIsize = AtomicIsize::new(0);
 static PREV_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
+static BEFORE_US: AtomicIsize = AtomicIsize::new(0);
+static US_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const WM_APPBAR: u32 = WM_APP + 1;
 const CLIP_TIMER: usize = 1;
 const CLIP_SETTLE_MS: u32 = 150;
@@ -91,7 +93,7 @@ pub fn start(app: AppHandle) {
             Some(on_foreground),
             0,
             0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            WINEVENT_OUTOFCONTEXT,
         );
         PREV_FOREGROUND.store(GetForegroundWindow().0 as isize, Ordering::SeqCst);
 
@@ -117,6 +119,15 @@ unsafe extern "system" fn on_foreground(
     if hwnd.is_invalid() {
         return;
     }
+    // One of Wisp's own windows came to the front: remember what was in front
+    // just before (the Windows Start button uses this to act as a toggle).
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == std::process::id() {
+        BEFORE_US.store(PREV_FOREGROUND.load(Ordering::SeqCst), Ordering::SeqCst);
+        US_AT.store(now_ms(), Ordering::SeqCst);
+        return;
+    }
     // Never hand focus back to the taskbar.
     let mut buf = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
@@ -124,6 +135,24 @@ unsafe extern "system" fn on_foreground(
     if class != "Shell_TrayWnd" && class != "Shell_SecondaryTrayWnd" {
         PREV_FOREGROUND.store(hwnd.0 as isize, Ordering::SeqCst);
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// True if the Windows Start menu (or its search) was in front right before
+/// a Wisp window was clicked, i.e. the click just closed Start.
+pub fn start_was_just_open() -> bool {
+    if now_ms().saturating_sub(US_AT.load(Ordering::SeqCst)) > 1500 {
+        return false;
+    }
+    let h = HWND(BEFORE_US.load(Ordering::SeqCst) as _);
+    if h.is_invalid() {
+        return false;
+    }
+    let exe = crate::launcher::exe_of(h).to_ascii_lowercase();
+    exe.ends_with("\\startmenuexperiencehost.exe") || exe.ends_with("\\searchhost.exe")
 }
 
 /// If the notch has focus, give it back to the app that had it before.

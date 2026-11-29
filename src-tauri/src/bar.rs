@@ -237,6 +237,11 @@ pub fn bar_start(app: AppHandle) {
 /// Open the normal Windows Start menu (exactly like tapping the Win key).
 #[tauri::command]
 pub fn bar_windows_start() {
+    // Clicking this while Start is open already closes it (it lost focus);
+    // don't open it again.
+    if crate::watcher::start_was_just_open() {
+        return;
+    }
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LWIN,
     };

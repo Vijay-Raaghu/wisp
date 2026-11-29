@@ -547,7 +547,7 @@ fn window_aumid(hwnd: HWND) -> Option<String> {
     }
 }
 
-fn exe_of(hwnd: HWND) -> String {
+pub(crate) fn exe_of(hwnd: HWND) -> String {
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
