@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, APPBARDATA};
+use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, APPBARDATA};
 use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -40,6 +40,10 @@ const WM_WALL_HOOKS: u32 = WM_APP + 3;
 const WALL_TIMER: usize = 2;
 const WALL_SETTLE_MS: u32 = 250;
 static WALL_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+const WM_BAR_HOOKS: u32 = WM_APP + 4;
+const BAR_TIMER: usize = 3;
+const BAR_SETTLE_MS: u32 = 120;
+static BAR_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 pub fn start(app: AppHandle) {
     let _ = APP.set(app);
@@ -77,6 +81,8 @@ pub fn start(app: AppHandle) {
         let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_ACDC_POWER_SOURCE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        // The bar may have started before this window existed: place it now.
+        crate::bar::reposition();
         // Remember the last app (not us) that had focus, to hand focus back.
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -225,6 +231,77 @@ pub fn hwnd() -> Option<HWND> {
     }
 }
 
+pub fn appbar_data(hwnd: HWND) -> APPBARDATA {
+    appbar(hwnd)
+}
+
+/// Drop any reserved strip but stay registered for fullscreen notifications.
+pub fn reset_appbar() {
+    if let Some(h) = hwnd() {
+        let mut abd = appbar(h);
+        unsafe {
+            SHAppBarMessage(ABM_REMOVE, &mut abd);
+            let mut abd = appbar(h);
+            SHAppBarMessage(ABM_NEW, &mut abd);
+        }
+    }
+}
+
+/// The last app (not Wisp) that had focus.
+pub fn prev_foreground() -> isize {
+    PREV_FOREGROUND.load(Ordering::SeqCst)
+}
+
+/// Window-list hooks for the island bar (installed only while it's on).
+pub fn bar_hooks(on: bool) {
+    if let Some(h) = hwnd() {
+        unsafe {
+            let _ = PostMessageW(Some(h), WM_BAR_HOOKS, WPARAM(on as usize), LPARAM(0));
+        }
+    }
+}
+
+fn set_bar_hooks(on: bool) {
+    let mut hooks = BAR_HOOKS.lock().unwrap();
+    for h in hooks.drain(..) {
+        unsafe {
+            let _ = UnhookWinEvent(HWINEVENTHOOK(h as *mut c_void));
+        }
+    }
+    if !on {
+        return;
+    }
+    // Windows appearing/closing, title changes, focus and minimize.
+    for (a, b) in [
+        (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+        (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+    ] {
+        let h = unsafe { SetWinEventHook(a, b, None, Some(on_bar_change), 0, 0, WINEVENT_OUTOFCONTEXT) };
+        if !h.is_invalid() {
+            hooks.push(h.0 as isize);
+        }
+    }
+}
+
+unsafe extern "system" fn on_bar_change(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if id_object != OBJID_WINDOW.0 || id_child != 0 {
+        return;
+    }
+    if let Some(h) = hwnd() {
+        unsafe { SetTimer(Some(h), BAR_TIMER, BAR_SETTLE_MS, None) };
+    }
+}
+
 fn appbar(hwnd: HWND) -> APPBARDATA {
     APPBARDATA {
         cbSize: size_of::<APPBARDATA>() as u32,
@@ -247,12 +324,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if let Some(win) = notch_window() {
                 notch::show(&win, !full);
             }
+            crate::bar::set_visible(!full);
+            LRESULT(0)
+        }
+        WM_APPBAR if wp.0 as u32 == ABN_POSCHANGED => {
+            crate::bar::reposition();
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
             if let Some(win) = notch_window() {
                 notch::place(&win);
             }
+            crate::bar::reposition();
             LRESULT(0)
         }
         crate::launcher::WM_SET_HOTKEY => {
@@ -263,6 +346,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 crate::launcher::toggle(app);
             }
             LRESULT(0)
+        }
+        WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
+            crate::bar::status_changed(); // battery % or charger changed
+            LRESULT(1)
         }
         WM_POWERBROADCAST if wp.0 as u32 == PBT_POWERSETTINGCHANGE => {
             let s = unsafe { &*(lp.0 as *const POWERBROADCAST_SETTING) };
@@ -280,6 +367,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 WTS_SESSION_UNLOCK => crate::wallpaper::set_locked(false),
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_BAR_HOOKS => {
+            set_bar_hooks(wp.0 != 0);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == BAR_TIMER => {
+            let _ = unsafe { KillTimer(Some(hwnd), BAR_TIMER) };
+            crate::bar::windows_changed();
             LRESULT(0)
         }
         WM_WALL_HOOKS => {

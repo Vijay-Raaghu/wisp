@@ -128,6 +128,9 @@ export default function Launcher() {
   // Keys or clicks that arrive right as the window appears are ignored, so a
   // stray Enter can never launch something by accident.
   const shownAt = useRef(0);
+  // Opened from the island bar's Start button: show pins + all apps + power.
+  const [startMode, setStartMode] = useState(false);
+  const [powerConfirm, setPowerConfirm] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -144,7 +147,11 @@ export default function Launcher() {
       invoke<{ label: string; ok: boolean }>("launcher_hotkey").then((h) => setHotkey(h.label)).catch(() => {});
       requestAnimationFrame(() => input.current?.focus());
     };
-    const un = listen("launcher-show", refresh);
+    const un = listen<boolean>("launcher-show", (e) => {
+      setStartMode(e.payload === true);
+      setPowerConfirm(null);
+      refresh();
+    });
     const unFiles = listen("files-ready", () => setFilesReady(true));
     return () => {
       un.then((f) => f());
@@ -306,6 +313,28 @@ export default function Launcher() {
       }
     }
 
+    if (startMode && empty && !mode && !web) {
+      // Start panel: every app, A to Z, under the pins.
+      [...apps]
+        .sort((x, y) => x.name.localeCompare(y.name))
+        .forEach((a, i) => {
+          const key = `app:${a.id}`;
+          if (pinned.has(key)) return;
+          out.push({
+            key,
+            title: a.name,
+            badge: "App",
+            iconKey: key,
+            rank: 1000 - i * 0.001,
+            run: () => invoke("launcher_open_app", { id: a.id, admin: false }).then(hide),
+            admin: () => invoke("launcher_open_app", { id: a.id, admin: true }).then(hide),
+            folder: hasFolder(a.id) ? () => invoke("launcher_app_folder", { id: a.id }).then(hide) : undefined,
+            pin: { key, title: a.name, kind: "app", ref: a.id },
+          });
+        });
+      return out.sort((x, y) => y.rank - x.rank);
+    }
+
     if (!mode || mode === "a") {
       for (const a of apps) {
         const key = `app:${a.id}`;
@@ -421,7 +450,7 @@ export default function Launcher() {
     }
 
     return out.sort((x, y) => y.rank - x.rank).slice(0, MAX_RESULTS);
-  }, [q, mode, web, apps, wins, clips, usage, pins, files]);
+  }, [q, mode, web, apps, wins, clips, usage, pins, files, startMode]);
 
   // Keep the selection in range and in view.
   useEffect(() => setSel(0), [query]);
@@ -582,7 +611,7 @@ export default function Launcher() {
               setConfirmKey(null);
             }}
             onKeyDown={onKey}
-            placeholder="Search apps, windows, settings… or type 15% of 80"
+            placeholder={startMode ? "Search apps, files, settings…" : "Search apps, windows, settings… or type 15% of 80"}
             spellCheck={false}
             autoComplete="off"
             aria-label="Search"
@@ -622,6 +651,31 @@ export default function Launcher() {
               );
             })}
           </ul>
+        )}
+        {startMode && !query && (
+          <div className="lx-power" role="group" aria-label="Power">
+            {(
+              [
+                ["lock", "Lock"],
+                ["sleep", "Sleep"],
+                ["restart", "Restart"],
+                ["shutdown", "Shut down"],
+              ] as const
+            ).map(([action, label]) => (
+              <button
+                key={action}
+                className={`lx-power-btn${powerConfirm === action ? " confirm" : ""}`}
+                onClick={() => {
+                  if (performance.now() - shownAt.current < OPEN_GUARD_MS) return;
+                  if (action !== "lock" && powerConfirm !== action) return setPowerConfirm(action);
+                  hide();
+                  invoke("launcher_system", { action });
+                }}
+              >
+                {powerConfirm === action ? `${label}? Click again` : label}
+              </button>
+            ))}
+          </div>
         )}
         <div className="lx-foot">
           <span className="lx-hints">

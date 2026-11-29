@@ -129,6 +129,27 @@
   font-size: 11px;
   color: #6b6b6b;
 }
+.lx-power {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid #ffffff0f;
+  flex: none;
+}
+.lx-power-btn {
+  flex: 1;
+  height: 32px;
+  border-radius: 8px;
+  background: #1a1a1c;
+  font-size: 12.5px;
+}
+.lx-power-btn:hover:not(:disabled) {
+  background: #242426;
+}
+.lx-power-btn.confirm {
+  background: #3a1a16;
+  color: #ff9a8a;
+}
 .lx-foot {
   display: flex;
   align-items: center;
