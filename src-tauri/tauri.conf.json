@@ -12,7 +12,15 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": {
+          "allow": [
+            "$VIDEO/Wisp Wallpapers/**"
+          ]
+        }
+      }
     }
   },
   "bundle": {

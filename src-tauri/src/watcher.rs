@@ -18,6 +18,13 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, APPBARDATA};
 use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
+use std::ffi::c_void;
+use std::sync::Mutex;
+
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
+use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
+use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -29,6 +36,10 @@ static PREV_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 const WM_APPBAR: u32 = WM_APP + 1;
 const CLIP_TIMER: usize = 1;
 const CLIP_SETTLE_MS: u32 = 150;
+const WM_WALL_HOOKS: u32 = WM_APP + 3;
+const WALL_TIMER: usize = 2;
+const WALL_SETTLE_MS: u32 = 250;
+static WALL_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 pub fn start(app: AppHandle) {
     let _ = APP.set(app);
@@ -61,6 +72,11 @@ pub fn start(app: AppHandle) {
         SHAppBarMessage(ABM_NEW, &mut abd);
         let _ = AddClipboardFormatListener(hwnd);
         crate::launcher::register_hotkey(hwnd);
+        // Power / lock events for pausing the live wallpaper (Windows sends
+        // the current values right after registering).
+        let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_ACDC_POWER_SOURCE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
         // Remember the last app (not us) that had focus, to hand focus back.
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -151,6 +167,57 @@ unsafe fn really_fullscreen() -> bool {
     }
 }
 
+/// Turn the window-change hooks for the live wallpaper on or off. They must
+/// live on this thread (its message loop delivers them), so post a message.
+pub fn wallpaper_hooks(on: bool) {
+    if let Some(h) = hwnd() {
+        unsafe {
+            let _ = PostMessageW(Some(h), WM_WALL_HOOKS, WPARAM(on as usize), LPARAM(0));
+        }
+    }
+}
+
+fn set_wall_hooks(on: bool) {
+    let mut hooks = WALL_HOOKS.lock().unwrap();
+    for h in hooks.drain(..) {
+        unsafe {
+            let _ = UnhookWinEvent(HWINEVENTHOOK(h as *mut c_void));
+        }
+    }
+    if !on {
+        return;
+    }
+    // Foreground..minimize-end, show/hide, and location (maximize, move).
+    for (a, b) in [
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND),
+        (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
+        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
+    ] {
+        let h = unsafe { SetWinEventHook(a, b, None, Some(on_window_change), 0, 0, WINEVENT_OUTOFCONTEXT) };
+        if !h.is_invalid() {
+            hooks.push(h.0 as isize);
+        }
+    }
+}
+
+/// Only top-level window changes count; re-check after things settle.
+unsafe extern "system" fn on_window_change(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if id_object != OBJID_WINDOW.0 || id_child != 0 {
+        return; // cursor, caret, controls...
+    }
+    if let Some(h) = hwnd() {
+        unsafe { SetTimer(Some(h), WALL_TIMER, WALL_SETTLE_MS, None) };
+    }
+}
+
 pub fn hwnd() -> Option<HWND> {
     match WATCHER.load(Ordering::SeqCst) {
         0 => None,
@@ -195,6 +262,33 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if let Some(app) = APP.get() {
                 crate::launcher::toggle(app);
             }
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST if wp.0 as u32 == PBT_POWERSETTINGCHANGE => {
+            let s = unsafe { &*(lp.0 as *const POWERBROADCAST_SETTING) };
+            let value = s.Data[0];
+            if s.PowerSetting == GUID_ACDC_POWER_SOURCE {
+                crate::wallpaper::set_battery(value != 0);
+            } else if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+                crate::wallpaper::set_display_off(value == 0);
+            }
+            LRESULT(1)
+        }
+        WM_WTSSESSION_CHANGE => {
+            match wp.0 as u32 {
+                WTS_SESSION_LOCK => crate::wallpaper::set_locked(true),
+                WTS_SESSION_UNLOCK => crate::wallpaper::set_locked(false),
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_WALL_HOOKS => {
+            set_wall_hooks(wp.0 != 0);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == WALL_TIMER => {
+            let _ = unsafe { KillTimer(Some(hwnd), WALL_TIMER) };
+            crate::wallpaper::check_covered();
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {

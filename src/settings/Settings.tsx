@@ -1,0 +1,204 @@
+import { useEffect, useState } from "react";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Folder, Plus } from "../icons";
+import "./settings.css";
+
+interface Options {
+  enabled: boolean;
+  file: string | null;
+  fps: number;
+  pauseOnBattery: boolean;
+  pauseOnMaximized: boolean;
+}
+interface LibFile {
+  name: string;
+  path: string;
+  gif: boolean;
+  size: number;
+}
+interface WallState {
+  options: Options;
+  files: LibFile[];
+  folder: string;
+  running: boolean;
+  pausedBecause: string | null;
+}
+
+const FPS: [number, string][] = [
+  [15, "15 fps"],
+  [20, "20 fps (default)"],
+  [24, "24 fps"],
+  [30, "30 fps"],
+  [0, "Video's own rate (uses more GPU)"],
+];
+
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)} MB`;
+
+/** Wisp settings: its own window, created when opened and gone when closed. */
+export default function Settings() {
+  const [wall, setWall] = useState<WallState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [hotkey, setHotkey] = useState("");
+  const [hotkeyInput, setHotkeyInput] = useState("");
+  const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
+
+  const refresh = () => invoke<WallState>("wall_state").then(setWall).catch(() => {});
+
+  useEffect(() => {
+    refresh();
+    invoke<{ label: string; ok: boolean }>("launcher_hotkey").then((h) => {
+      setHotkey(h.label);
+      if (!h.ok) setHotkeyMsg(`${h.label} is used by another app. Pick another one.`);
+    });
+    const un = listen("wall-status", refresh);
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+
+  async function update(patch: Partial<Options>) {
+    if (!wall) return;
+    const next = { ...wall.options, ...patch };
+    setError(null);
+    setBusy(true);
+    try {
+      await invoke("wall_set_options", { options: next });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  async function setKey() {
+    setHotkeyMsg(null);
+    try {
+      const label = await invoke<string>("launcher_set_hotkey", { combo: hotkeyInput });
+      setHotkey(label);
+      setHotkeyInput("");
+      setHotkeyMsg(`Saved. ${label} opens the launcher.`);
+    } catch (e) {
+      setHotkeyMsg(String(e));
+    }
+  }
+
+  if (!wall) return <main className="st" />;
+  const o = wall.options;
+  const status = !o.enabled
+    ? "Off: your normal wallpaper is showing."
+    : wall.pausedBecause
+      ? `Paused: ${wall.pausedBecause}.`
+      : "Playing behind your desktop icons.";
+
+  return (
+    <main className="st">
+      <h1>Wisp settings</h1>
+
+      <section className="st-card" aria-labelledby="wall-h">
+        <div className="st-row">
+          <div>
+            <h2 id="wall-h">Live wallpaper</h2>
+            <p className="st-muted">{status}</p>
+          </div>
+          <button
+            className={`switch${o.enabled ? " on" : ""}`}
+            role="switch"
+            aria-checked={o.enabled}
+            aria-label="Live wallpaper"
+            disabled={busy || (!o.enabled && !o.file)}
+            onClick={() => update({ enabled: !o.enabled })}
+          >
+            <span />
+          </button>
+        </div>
+        {!o.file && <p className="st-hint">Pick a video or GIF below, then turn it on.</p>}
+        {error && <p className="st-error">{error}</p>}
+
+        <div className="st-lib-head">
+          <span className="st-label">Library</span>
+          <div className="st-actions">
+            <button className="st-btn" onClick={() => invoke("wall_add").then(refresh)}>
+              <Plus size={14} /> Add video or GIF…
+            </button>
+            <button className="st-btn ghost" onClick={() => invoke("wall_open_folder")} title={wall.folder}>
+              <Folder size={14} /> Open folder
+            </button>
+          </div>
+        </div>
+        {wall.files.length === 0 ? (
+          <p className="st-empty">
+            No wallpapers yet. Add an MP4, WebM or GIF. Short loops at 1080p or lower are lightest on the laptop.
+          </p>
+        ) : (
+          <ul className="st-grid">
+            {wall.files.map((f) => {
+              const on = o.file === f.name;
+              return (
+                <li key={f.name}>
+                  <button className={`st-tile${on ? " on" : ""}`} aria-pressed={on} onClick={() => update({ file: f.name })}>
+                    {f.gif ? (
+                      <img src={convertFileSrc(f.path)} alt="" loading="lazy" />
+                    ) : (
+                      <video src={`${convertFileSrc(f.path)}#t=0.5`} muted preload="metadata" />
+                    )}
+                    <span className="st-tile-name">{f.name}</span>
+                    <span className="st-tile-size">{mb(f.size)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <label className="st-field">
+          <span>Frame rate</span>
+          <select value={o.fps} onChange={(e) => update({ fps: Number(e.target.value) })}>
+            {FPS.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="st-check">
+          <input type="checkbox" checked={o.pauseOnMaximized} onChange={(e) => update({ pauseOnMaximized: e.target.checked })} />
+          Pause when a window is maximized or fullscreen (games too)
+        </label>
+        <label className="st-check">
+          <input type="checkbox" checked={o.pauseOnBattery} onChange={(e) => update({ pauseOnBattery: e.target.checked })} />
+          Pause on battery
+        </label>
+        <p className="st-muted small">Always pauses when the PC is locked or the display is off.</p>
+      </section>
+
+      <section className="st-card" aria-labelledby="key-h">
+        <h2 id="key-h">Launcher hotkey</h2>
+        <p className="st-muted">
+          Now: <kbd>{hotkey}</kbd>
+        </p>
+        <form
+          className="st-row tight"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setKey();
+          }}
+        >
+          <input
+            className="st-input"
+            value={hotkeyInput}
+            onChange={(e) => setHotkeyInput(e.target.value)}
+            placeholder="e.g. Ctrl+Space or Alt+K"
+            aria-label="New hotkey"
+          />
+          <button className="st-btn" disabled={!hotkeyInput.trim()}>
+            Set
+          </button>
+        </form>
+        {hotkeyMsg && <p className="st-muted small">{hotkeyMsg}</p>}
+      </section>
+    </main>
+  );
+}

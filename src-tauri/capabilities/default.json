@@ -1,9 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the notch window",
+  "description": "Capability for Wisp's windows",
   "windows": [
-    "notch", "launcher"
+    "notch",
+    "launcher",
+    "settings",
+    "wallpaper"
   ],
   "permissions": [
     "core:default",

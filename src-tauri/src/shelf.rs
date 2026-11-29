@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 use std::ffi::c_void;
 
-use windows::core::{implement, w, BOOL, HRESULT, HSTRING};
+use windows::core::{implement, BOOL, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDataObject, CLSCTX_INPROC_SERVER,
@@ -23,7 +23,7 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    BHID_DataObject, FileOpenDialog, IFileOpenDialog, ILCreateFromPathW, ILFree, IShellItemArray,
+    Common::COMDLG_FILTERSPEC, BHID_DataObject, FileOpenDialog, IFileOpenDialog, ILCreateFromPathW, ILFree, IShellItemArray,
     SHCreateShellItemArrayFromIDLists, FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
 };
 
@@ -150,8 +150,8 @@ pub fn shelf_reveal(app: AppHandle, path: String) -> Result<(), String> {
 
 // ---------- add with a file picker ----------
 
-/// The standard Windows "Open" dialog (multi-select) on its own STA thread.
-unsafe fn pick_files() -> Vec<String> {
+/// The standard Windows "Open" dialog (multi-select).
+unsafe fn pick_files(title: &str, filters: &[(&str, &str)]) -> Vec<String> {
     unsafe {
         let mut out = Vec::new();
         let Ok(dlg) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) else {
@@ -160,7 +160,15 @@ unsafe fn pick_files() -> Vec<String> {
         if let Ok(opts) = dlg.GetOptions() {
             let _ = dlg.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM);
         }
-        let _ = dlg.SetTitle(w!("Add to Wisp shelf"));
+        let _ = dlg.SetTitle(&HSTRING::from(title));
+        let names: Vec<(HSTRING, HSTRING)> = filters.iter().map(|(n, s)| (HSTRING::from(*n), HSTRING::from(*s))).collect();
+        let specs: Vec<COMDLG_FILTERSPEC> = names
+            .iter()
+            .map(|(n, s)| COMDLG_FILTERSPEC { pszName: PCWSTR(n.as_ptr()), pszSpec: PCWSTR(s.as_ptr()) })
+            .collect();
+        if !specs.is_empty() {
+            let _ = dlg.SetFileTypes(&specs);
+        }
         if dlg.Show(None).is_err() {
             return out; // cancelled
         }
@@ -171,16 +179,29 @@ unsafe fn pick_files() -> Vec<String> {
                 CoTaskMemFree(Some(path.0 as *const c_void));
             }
         }
-        out
+        out.into_iter().filter(|p| !p.is_empty()).collect()
     }
+}
+
+/// Show the picker on its own STA thread and wait for the choice.
+pub fn pick(title: &str, filters: &[(&str, &str)]) -> Vec<String> {
+    let title = title.to_string();
+    let filters: Vec<(String, String)> = filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let f: Vec<(&str, &str)> = filters.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let r = pick_files(&title, &f);
+        CoUninitialize();
+        r
+    })
+    .join()
+    .unwrap_or_default()
 }
 
 #[tauri::command]
 pub fn shelf_pick() {
-    std::thread::spawn(|| unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let paths: Vec<String> = pick_files().into_iter().filter(|p| !p.is_empty()).collect();
-        CoUninitialize();
+    std::thread::spawn(|| {
+        let paths = pick("Add to Wisp shelf", &[]);
         if !paths.is_empty() {
             let _ = shelf_add(paths);
         }
