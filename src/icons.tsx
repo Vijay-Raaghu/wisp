@@ -32,3 +32,43 @@ export const Cup = ({ size }: P) => (
     <path d="M3 6h8v3.5A3.5 3.5 0 0 1 7.5 13h-1A3.5 3.5 0 0 1 3 9.5zM11 7h1a1.5 1.5 0 0 1 0 3h-1M5.5 2.5v1.5M8.5 2.5v1.5" />
   </svg>
 );
+export const Home = ({ size }: P) => (
+  <svg {...base(size)}>
+    <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+    <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+    <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+    <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+  </svg>
+);
+export const Clip = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M5.5 3H4.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-1" />
+    <rect x="5.5" y="1.75" width="5" height="2.5" rx="0.75" />
+    <path d="M6 7.5h4M6 10h3" />
+  </svg>
+);
+export const Note = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M3.5 2.5h6l3 3v8h-9zM9.5 2.5v3h3M5.5 8.5h5M5.5 11h3.5" />
+  </svg>
+);
+export const Pin = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M6 2.5h4M6.5 2.5v4L4.5 9h7l-2-2.5v-4M8 9v4.5" />
+  </svg>
+);
+export const Trash = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
+  </svg>
+);
+export const Plus = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M8 3.5v9M3.5 8h9" />
+  </svg>
+);
+export const Folder = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" />
+  </svg>
+);

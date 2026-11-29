@@ -3,6 +3,10 @@
 //! - ABN_FULLSCREENAPP: registered as an appbar (ABM_NEW only, no ABM_SETPOS,
 //!   so it reserves no screen space and never touches the real taskbar).
 //! - WM_DISPLAYCHANGE: monitors or resolution changed, so re-center the notch.
+//! - WM_CLIPBOARDUPDATE: something was copied (clipboard history).
+//! - EVENT_SYSTEM_FOREGROUND (WinEvent hook): remembers the last other app
+//!   with focus. WebView2 activates the notch on click, so collapsing hands
+//!   focus back and Ctrl+V after a clipboard click lands in your app.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::OnceLock;
@@ -12,13 +16,18 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, APPBARDATA};
+use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::notch;
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static WATCHER: AtomicIsize = AtomicIsize::new(0);
+static PREV_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 const WM_APPBAR: u32 = WM_APP + 1;
+const CLIP_TIMER: usize = 1;
+const CLIP_SETTLE_MS: u32 = 150;
 
 pub fn start(app: AppHandle) {
     let _ = APP.set(app);
@@ -49,12 +58,58 @@ pub fn start(app: AppHandle) {
 
         let mut abd = appbar(hwnd);
         SHAppBarMessage(ABM_NEW, &mut abd);
+        let _ = AddClipboardFormatListener(hwnd);
+        // Remember the last app (not us) that had focus, to hand focus back.
+        let hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(on_foreground),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        PREV_FOREGROUND.store(GetForegroundWindow().0 as isize, Ordering::SeqCst);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             DispatchMessageW(&msg);
         }
+        if !hook.is_invalid() {
+            let _ = UnhookWinEvent(hook);
+        }
     });
+}
+
+unsafe extern "system" fn on_foreground(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if hwnd.is_invalid() {
+        return;
+    }
+    // Never hand focus back to the taskbar.
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    let class = String::from_utf16_lossy(&buf[..n]);
+    if class != "Shell_TrayWnd" && class != "Shell_SecondaryTrayWnd" {
+        PREV_FOREGROUND.store(hwnd.0 as isize, Ordering::SeqCst);
+    }
+}
+
+/// If the notch has focus, give it back to the app that had it before.
+pub fn restore_foreground(notch: HWND) {
+    let prev = PREV_FOREGROUND.load(Ordering::SeqCst);
+    unsafe {
+        if prev != 0 && GetForegroundWindow() == notch {
+            let _ = SetForegroundWindow(HWND(prev as _));
+        }
+    }
 }
 
 /// Unregister the appbar before the process exits.
@@ -64,6 +119,13 @@ pub fn stop() {
         unsafe {
             SendMessageW(HWND(h as _), WM_CLOSE, None, None);
         }
+    }
+}
+
+pub fn hwnd() -> Option<HWND> {
+    match WATCHER.load(Ordering::SeqCst) {
+        0 => None,
+        h => Some(HWND(h as _)),
     }
 }
 
@@ -94,9 +156,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_CLIPBOARDUPDATE => {
+            // Don't read right away: apps using the OLE clipboard write in two
+            // steps, and opening it in between makes their second step fail.
+            // A one-shot timer (restarted on each change) waits for them.
+            unsafe { SetTimer(Some(hwnd), CLIP_TIMER, CLIP_SETTLE_MS, None) };
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == CLIP_TIMER => {
+            let _ = unsafe { KillTimer(Some(hwnd), CLIP_TIMER) };
+            crate::clipboard::on_update(hwnd);
+            LRESULT(0)
+        }
         WM_CLOSE => {
             let mut abd = appbar(hwnd);
             unsafe {
+                let _ = RemoveClipboardFormatListener(hwnd);
                 SHAppBarMessage(ABM_REMOVE, &mut abd);
                 let _ = DestroyWindow(hwnd);
             }
