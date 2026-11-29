@@ -174,9 +174,20 @@ The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pay
 **Idle with the island bar on after part 2:** 0.03 % CPU, 260 MB private RAM.
 
 ### Phase 5 — Voice commands
-- [ ] Offline, on-demand only (hold a key to talk; no always-listening mic)
-- [ ] Commands: open app, set timer, play/pause, coffee on/off
-- [ ] Windows built-in speech recognition first; offline model later if needed
+- [x] Offline, on-demand only (hold a key to talk; no always-listening mic)
+- [x] Commands: open app, set timer, play/pause, coffee on/off
+- [x] Windows built-in speech recognition first; offline model later if needed
+
+**Phase 5 (2026-11-29).**
+- `voice.rs`: hold the talk key (default **Alt+`**, the key under Esc; Ctrl+Alt+Space was already taken by another app here), say a command, let go. Off by default; Settings → Voice commands has the switch and the key.
+- Recognition is Windows' own offline engine (WinRT `SpeechRecognizer`, OneCore en-US/en-IN) with an SRGS grammar built from the Start-menu app names, so only these phrases can match: "open/launch/start/run <app>" (also without the vendor: "chrome", "edge"), "set a timer for ten minutes" / "thirty seconds timer" / "half an hour", "play / pause / next song / previous track", "coffee on/off". Nothing leaves the PC.
+- The mic is only open while the key is held. Key release is checked by a 40 ms timer that runs only during the hold (RegisterHotKey has no key-up). After release Wisp waits up to 2 s for a phrase still being decoded. Start/stop have a 4 s timeout; a wedged recogniser is thrown away and rebuilt (it hung once in testing).
+- Low-confidence matches aren't run; the pill shows "Not sure: …?" instead (in testing "coffee on" came back as "coffee off" at low confidence).
+- Notch pill: "Getting ready…" (first use, ~1.7 s to build the grammar), "Listening…" with a red dot, then the words live as they're recognised, then the result ("Opening Calculator", "Timer 10 min", "Didn't catch that").
+- Recogniser is built on first use and freed after 2 quiet minutes. While loaded: ~5 MB in Wisp plus Windows' SpeechRuntime (~21 MB).
+- Checked on screen with Windows TTS played through the speakers while the key was held (injected key events): "open calculator" opened Calculator (high confidence), "set a timer…", "coffee on/off", "pause" ("Nothing is playing") all recognised and routed. TTS at low volume gave low confidence, so real-voice accuracy still needs the user's own test.
+
+**Idle with voice on (not in use) and the island bar on:** 0.01 % CPU, 253 MB private RAM (unchanged).
 
 ## Performance rules
 

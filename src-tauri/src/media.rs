@@ -147,6 +147,11 @@ pub fn media_get() -> Option<Media> {
     state().lock().unwrap().last.clone()
 }
 
+/// True when some app (browser, Spotify...) has a media session.
+pub fn has_session() -> bool {
+    state().lock().unwrap().session.is_some()
+}
+
 /// Off the main thread: the WinRT calls wait for their result.
 #[tauri::command]
 pub fn media_control(action: String) {
@@ -155,6 +160,8 @@ pub fn media_control(action: String) {
     std::thread::spawn(move || {
         let op = match action.as_str() {
             "toggle" => s.TryTogglePlayPauseAsync(),
+            "play" => s.TryPlayAsync(),
+            "pause" => s.TryPauseAsync(),
             "next" => s.TrySkipNextAsync(),
             "prev" => s.TrySkipPreviousAsync(),
             _ => return,

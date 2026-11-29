@@ -36,6 +36,13 @@ const FPS: [number, string][] = [
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)} MB`;
 
 /** Wisp settings: its own window, created when opened and gone when closed. */
+interface VoiceState {
+  enabled: boolean;
+  hotkey: string;
+  ok: boolean;
+  language: string;
+}
+
 export default function Settings() {
   const [wall, setWall] = useState<WallState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +52,9 @@ export default function Settings() {
   const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
   const [bar, setBar] = useState<{ enabled: boolean; reserve: boolean } | null>(null);
   const [barBusy, setBarBusy] = useState(false);
+  const [voice, setVoice] = useState<VoiceState | null>(null);
+  const [voiceKey, setVoiceKey] = useState("");
+  const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
 
   const refresh = () => invoke<WallState>("wall_state").then(setWall).catch(() => {});
 
@@ -55,6 +65,10 @@ export default function Settings() {
       if (!h.ok) setHotkeyMsg(`${h.label} is used by another app. Pick another one.`);
     });
     invoke<{ enabled: boolean; reserve: boolean }>("bar_options").then(setBar);
+    invoke<VoiceState>("voice_options").then((v) => {
+      setVoice(v);
+      if (!v.ok) setVoiceMsg(`${v.hotkey} is used by another app. Pick another one.`);
+    });
     const un = listen("wall-status", refresh);
     return () => {
       un.then((f) => f());
@@ -85,6 +99,23 @@ export default function Settings() {
       setBar(next);
     } finally {
       setBarBusy(false);
+    }
+  }
+
+  async function updateVoice(patch: Partial<{ enabled: boolean; hotkey: string }>) {
+    if (!voice) return;
+    setVoiceMsg(null);
+    try {
+      const next = await invoke<{ enabled: boolean; hotkey: string }>("voice_set_options", {
+        options: { enabled: voice.enabled, hotkey: voice.hotkey, ...patch },
+      });
+      setVoice({ ...voice, ...next, ok: true });
+      if (patch.hotkey) {
+        setVoiceKey("");
+        setVoiceMsg(`Saved. Hold ${next.hotkey} to talk.`);
+      }
+    } catch (e) {
+      setVoiceMsg(String(e));
     }
   }
 
@@ -244,6 +275,57 @@ export default function Settings() {
         </form>
         {hotkeyMsg && <p className="st-muted small">{hotkeyMsg}</p>}
       </section>
+
+      {voice && (
+        <section className="st-card" aria-labelledby="voice-h">
+          <div className="st-row">
+            <div>
+              <h2 id="voice-h">Voice commands</h2>
+              <p className="st-muted">
+                {voice.enabled ? (
+                  <>
+                    Hold <kbd>{voice.hotkey}</kbd>, say a command, let go.
+                  </>
+                ) : (
+                  "Off. The mic is never used."
+                )}
+              </p>
+            </div>
+            <button
+              className={`switch${voice.enabled ? " on" : ""}`}
+              role="switch"
+              aria-checked={voice.enabled}
+              aria-label="Voice commands"
+              onClick={() => updateVoice({ enabled: !voice.enabled })}
+            >
+              <span />
+            </button>
+          </div>
+          <p className="st-muted small">
+            Try “open Chrome”, “set a timer for ten minutes”, “pause”, “next song” or “coffee on”. Runs offline with
+            Windows speech ({voice.language || "system language"}); the mic is only on while you hold the key.
+          </p>
+          <form
+            className="st-row tight"
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateVoice({ hotkey: voiceKey });
+            }}
+          >
+            <input
+              className="st-input"
+              value={voiceKey}
+              onChange={(e) => setVoiceKey(e.target.value)}
+              placeholder="Talk key, e.g. Alt+` or Ctrl+Shift+Space"
+              aria-label="New talk key"
+            />
+            <button className="st-btn" disabled={!voiceKey.trim()}>
+              Set
+            </button>
+          </form>
+          {voiceMsg && <p className="st-muted small">{voiceMsg}</p>}
+        </section>
+      )}
     </main>
   );
 }

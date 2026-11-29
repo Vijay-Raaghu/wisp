@@ -45,6 +45,7 @@ static WALL_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 const WM_BAR_HOOKS: u32 = WM_APP + 4;
 const BAR_TIMER: usize = 3;
 const BAR_SETTLE_MS: u32 = 120;
+const WM_SET_VOICE_MSG: u32 = crate::voice::WM_SET_VOICE;
 static BAR_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 pub fn start(app: AppHandle) {
@@ -78,6 +79,7 @@ pub fn start(app: AppHandle) {
         SHAppBarMessage(ABM_NEW, &mut abd);
         let _ = AddClipboardFormatListener(hwnd);
         crate::launcher::register_hotkey(hwnd);
+        crate::voice::apply(hwnd);
         // Power / lock events for pausing the live wallpaper (Windows sends
         // the current values right after registering).
         let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_ACDC_POWER_SOURCE, DEVICE_NOTIFY_WINDOW_HANDLE);
@@ -370,6 +372,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         crate::launcher::WM_SET_HOTKEY => {
             LRESULT(crate::launcher::swap_hotkey(hwnd, wp.0 as u32, lp.0 as u32) as isize)
         }
+        WM_HOTKEY if wp.0 as i32 == crate::voice::HOTKEY_ID => {
+            crate::voice::press(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == crate::voice::HOLD_TIMER => {
+            crate::voice::check_hold(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == crate::voice::IDLE_TIMER => {
+            crate::voice::idle(hwnd);
+            LRESULT(0)
+        }
+        WM_SET_VOICE_MSG => LRESULT(crate::voice::apply(hwnd) as isize),
         WM_HOTKEY if wp.0 as i32 == crate::launcher::HOTKEY_ID => {
             if let Some(app) = APP.get() {
                 crate::launcher::toggle(app);
