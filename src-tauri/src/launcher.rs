@@ -420,7 +420,7 @@ pub(crate) fn open_app(id: String, admin: bool) -> Result<(), String> {
 
 /// Desktop apps' parsing names are paths, sometimes starting with a known
 /// folder GUID ("{6D80...}\App\app.exe"). Store apps (AUMIDs) have none.
-fn app_path(id: &str) -> Option<String> {
+pub(crate) fn app_path(id: &str) -> Option<String> {
     if id.len() > 2 && id.as_bytes()[1] == b':' {
         return Some(id.to_string());
     }

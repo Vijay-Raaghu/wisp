@@ -4,8 +4,9 @@
 //! Speech is recognised by Windows' own offline engine (WinRT
 //! SpeechRecognizer) against a small grammar built from the Start-menu apps,
 //! so nothing leaves the PC and only these phrases can match:
-//!   "open <app>", "set a timer for ten minutes", "play" / "pause" /
-//!   "next song", "coffee on" / "coffee off".
+//!   "open <app>", "close <app>", "close this window",
+//!   "set a timer for ten minutes", "play" / "pause" / "next song",
+//!   "coffee on" / "coffee off".
 //!
 //! Off by default. The mic is only open while the key is held; a 40 ms timer
 //! watches for the key release only during that time. The recogniser is
@@ -30,7 +31,9 @@ use windows::Storage::StorageFile;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SendMessageW, SetTimer, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetForegroundWindow, KillTimer, PostMessageW, SendMessageW, SetTimer, WM_APP, WM_CLOSE,
+};
 
 pub const HOTKEY_ID: i32 = 2;
 /// Sent to the watcher window to (re)apply the voice options.
@@ -48,11 +51,14 @@ const DEFAULT_HOTKEY: &str = "Alt+`";
 pub struct Options {
     pub enabled: bool,
     pub hotkey: String,
+    /// Speech language tag ("en-IN"); empty = Windows' speech language.
+    #[serde(default)]
+    pub language: String,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { enabled: false, hotkey: DEFAULT_HOTKEY.into() }
+        Self { enabled: false, hotkey: DEFAULT_HOTKEY.into(), language: String::new() }
     }
 }
 
@@ -124,12 +130,16 @@ pub fn apply(hwnd: HWND) -> bool {
     ok
 }
 
+/// The window that was in front when the key went down ("close this").
+static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 /// Hotkey went down: open the mic until the key comes back up.
 pub fn press(hwnd: HWND) {
     if PHASE.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return; // still finishing the last command
     }
     HELD.store(true, Ordering::SeqCst);
+    FRONT.store(unsafe { GetForegroundWindow() }.0 as isize, Ordering::SeqCst);
     *PRESSED_AT.lock().unwrap() = Some(Instant::now());
     *HEARD.lock().unwrap() = None;
     PENDING.store(false, Ordering::SeqCst);
@@ -275,8 +285,10 @@ fn finish() {
     }
     let heard = HEARD.lock().unwrap().take();
     let msg = match heard {
-        Some(text) if text.starts_with('?') => Some(format!("Not sure: \"{}\"?", &text[1..])),
-        Some(text) => run(&text),
+        Some(text) if text.starts_with('?') && CLOSE_VERBS.iter().any(|v| text[1..].starts_with(v)) => {
+            Some(format!("Not sure: \"{}\"? Say it again", &text[1..]))
+        }
+        Some(text) => run(text.trim_start_matches('?')),
         None => Some("Didn't catch that".to_string()),
     };
     PHASE.store(0, Ordering::SeqCst);
@@ -284,7 +296,12 @@ fn finish() {
 }
 
 fn build() -> windows::core::Result<Engine> {
-    let rec = SpeechRecognizer::new()?;
+    let tag = options().language;
+    let rec = if tag.is_empty() {
+        SpeechRecognizer::new()?
+    } else {
+        SpeechRecognizer::Create(&windows::Globalization::Language::CreateLanguage(&HSTRING::from(tag))?)?
+    };
     let lang = rec.CurrentLanguage()?.LanguageTag()?.to_string();
 
     let mut apps = HashMap::new();
@@ -335,8 +352,8 @@ fn build() -> windows::core::Result<Engine> {
             if r.Status()? == SpeechRecognitionResultStatus::Success && conf != SpeechRecognitionConfidence::Rejected {
                 let text = r.Text()?.to_string();
                 if !text.is_empty() {
-                    // A low-confidence match is shown but not acted on:
-                    // "coffee on" heard as "coffee off" is worse than nothing.
+                    // Low confidence is marked with "?": fine for opening or
+                    // timers (the pill says what it did), not for closing.
                     let sure = conf != SpeechRecognitionConfidence::Low;
                     *HEARD.lock().unwrap() = Some(if sure { text } else { format!("?{text}") });
                 }
@@ -417,6 +434,10 @@ const MEDIA: [&str; 18] = [
     "play", "resume", "pause", "stop", "play music", "resume music", "pause music", "stop music", "next", "next song",
     "next track", "skip", "skip song", "previous", "previous song", "previous track", "last song", "go back",
 ];
+/// "close chrome", "quit spotify"; "close this" / "close window" = the window you're on.
+const CLOSE_VERBS: [&str; 3] = ["close", "quit", "exit"];
+const THIS: [&str; 5] = ["this", "this window", "the window", "window", "it"];
+
 const COFFEE: [&str; 7] =
     ["coffee on", "coffee off", "turn coffee on", "turn coffee off", "turn on coffee", "turn off coffee", "keep awake"];
 
@@ -432,11 +453,13 @@ fn grammar<'a>(lang: &str, apps: impl Iterator<Item = &'a String>) -> String {
 <grammar version="1.0" xml:lang="{lang}" root="command" xmlns="http://www.w3.org/2001/06/grammar" tag-format="semantics/1.0">
 <rule id="command" scope="public"><one-of>
 <item><ruleref uri="#open"/></item>
+<item><ruleref uri="#close"/></item>
 <item><ruleref uri="#timer"/></item>
 <item>{media}</item>
 <item>{coffee}</item>
 </one-of></rule>
 <rule id="open">{verbs}<ruleref uri="#app"/></rule>
+<rule id="close">{close_verbs}<one-of><item><ruleref uri="#app"/></item>{this_items}</one-of></rule>
 <rule id="app">{app_items}</rule>
 <rule id="timer"><one-of>
 <item>{set}timer<item repeat="0-1">for</item><ruleref uri="#duration"/></item>
@@ -454,6 +477,8 @@ fn grammar<'a>(lang: &str, apps: impl Iterator<Item = &'a String>) -> String {
         media = one_of(MEDIA),
         coffee = one_of(COFFEE),
         verbs = one_of(["open", "launch", "start", "run"]),
+        close_verbs = one_of(CLOSE_VERBS),
+        this_items = THIS.iter().map(|t| format!("<item>{t}</item>")).collect::<String>(),
         singular = one_of(["minute", "second", "hour"]),
         plural = one_of(["minutes", "seconds"]),
     )
@@ -502,6 +527,11 @@ fn run(text: &str) -> Option<String> {
             None => Some(format!("Heard \"{t}\" but no time")),
         };
     }
+    for verb in CLOSE_VERBS {
+        if let Some(target) = t.strip_prefix(verb).map(str::trim) {
+            return Some(if THIS.contains(&target) { close_front() } else { close_app(target) });
+        }
+    }
     for verb in ["open ", "launch ", "start ", "run "] {
         if let Some(name) = t.strip_prefix(verb) {
             let found = ENGINE.lock().unwrap().as_ref().and_then(|e| e.apps.get(name).cloned());
@@ -515,6 +545,62 @@ fn run(text: &str) -> Option<String> {
         }
     }
     Some(format!("Heard \"{t}\""))
+}
+
+/// Close the window that was in front when the talk key went down.
+fn close_front() -> String {
+    let h = HWND(FRONT.load(Ordering::SeqCst) as *mut _);
+    if h.is_invalid() {
+        return "No window to close".into();
+    }
+    let exe = crate::launcher::exe_of(h).to_lowercase();
+    let mut class = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+    let class = String::from_utf16_lossy(&class[..n]);
+    // Never the desktop, the taskbar or Wisp itself.
+    if exe.ends_with("\\wisp.exe") || ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class.as_str()) {
+        return "No window to close".into();
+    }
+    unsafe {
+        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+    format!("Closing {}", exe_name(&exe))
+}
+
+/// "close chrome": ask every window of that app to close (like clicking X,
+/// so apps still ask about unsaved work).
+fn close_app(spoken: &str) -> String {
+    let found = ENGINE.lock().unwrap().as_ref().and_then(|e| e.apps.get(spoken).cloned());
+    let (id, display) = found.unwrap_or_else(|| (String::new(), spoken.to_string()));
+    let path = crate::launcher::app_path(&id).map(|p| p.to_lowercase());
+    let words: Vec<String> = spoken.split(' ').map(String::from).chain(display.to_lowercase().split(' ').map(String::from)).collect();
+    let title_tail = format!(" - {}", display.to_lowercase());
+    let mut closed = 0;
+    for w in crate::launcher::launcher_windows() {
+        let exe = w.exe.to_lowercase();
+        let stem = exe_name(&exe);
+        let hit = (!id.is_empty() && w.aumid.as_deref() == Some(id.as_str()))
+            || path.as_deref() == Some(exe.as_str())
+            || (stem.len() >= 3 && (words.contains(&stem) || spoken.replace(' ', "") == stem))
+            || w.title.to_lowercase().ends_with(&title_tail);
+        if hit {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(w.hwnd as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            closed += 1;
+        }
+    }
+    if closed == 0 {
+        format!("{display} isn't open")
+    } else {
+        format!("Closing {display}")
+    }
+}
+
+/// "c:\\...\\chrome.exe" -> "chrome"
+fn exe_name(exe: &str) -> String {
+    let file = exe.rsplit('\\').next().unwrap_or(exe);
+    file.strip_suffix(".exe").unwrap_or(file).to_string()
 }
 
 /// "set a timer for twenty five minutes" -> 25.0; also takes digits.
@@ -563,25 +649,37 @@ pub struct VoiceState {
     options: Options,
     /// false if another app owns the hotkey
     ok: bool,
-    language: String,
+    /// Windows' own speech language, by name.
+    system_language: String,
+    /// Offline speech languages installed: (tag, name).
+    languages: Vec<(String, String)>,
 }
 
 #[tauri::command]
 pub async fn voice_options() -> VoiceState {
-    let language = std::thread::spawn(|| {
+    let (system_language, languages) = std::thread::spawn(|| {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
-        SpeechRecognizer::SystemSpeechLanguage()
+        let system = SpeechRecognizer::SystemSpeechLanguage()
             .and_then(|l| l.DisplayName())
             .map(|s| s.to_string())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let mut list = Vec::new();
+        if let Ok(langs) = SpeechRecognizer::SupportedGrammarLanguages() {
+            for l in langs {
+                if let (Ok(tag), Ok(name)) = (l.LanguageTag(), l.DisplayName()) {
+                    list.push((tag.to_string(), name.to_string()));
+                }
+            }
+        }
+        (system, list)
     })
     .join()
     .unwrap_or_default();
     let options = options();
     let ok = !options.enabled || KEY.lock().unwrap().1;
-    VoiceState { options, ok, language }
+    VoiceState { options, ok, system_language, languages }
 }
 
 #[tauri::command]
@@ -591,8 +689,11 @@ pub fn voice_set_options(options: Options) -> Result<Options, String> {
     if crate::launcher::current_hotkey_label() == label {
         return Err(format!("{label} already opens the launcher"));
     }
-    let next = Options { enabled: options.enabled, hotkey: label.clone() };
+    let next = Options { enabled: options.enabled, hotkey: label.clone(), language: options.language };
     let prev = std::mem::replace(&mut *OPTS.lock().unwrap(), Some(next.clone()));
+    if prev.as_ref().is_some_and(|p| p.language != next.language) && PHASE.load(Ordering::SeqCst) == 0 {
+        reset_engine(); // rebuilt in the new language on next use
+    }
     let hwnd = crate::watcher::hwnd().ok_or("not ready")?;
     let ok = unsafe { SendMessageW(hwnd, WM_SET_VOICE, Some(WPARAM(0)), Some(LPARAM(0))) };
     if ok.0 != 1 {
