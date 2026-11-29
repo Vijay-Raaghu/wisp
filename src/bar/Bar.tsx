@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { useClock } from "../useClock";
 import "./bar.css";
 
 interface Win {
@@ -74,20 +75,6 @@ function savePins(pins: BarPin[]) {
 }
 function launch(l: Launch) {
   return l.kind === "app" ? invoke("launcher_open_app", { id: l.ref, admin: false }) : invoke("shelf_open", { path: l.ref });
-}
-
-function useClock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    let t: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      setNow(new Date());
-      t = setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50); // next minute
-    };
-    t = setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50);
-    return () => clearTimeout(t);
-  }, []);
-  return now;
 }
 
 /** The island taskbar. Everything updates from Rust events; only the clock ticks (once a minute). */

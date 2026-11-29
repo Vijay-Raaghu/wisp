@@ -34,7 +34,7 @@ body,
   margin-left: -230px;
   background: #000;
   color: var(--fg);
-  clip-path: inset(0 130px 248px 130px round 0 0 16px 16px);
+  clip-path: inset(0 110px 248px 110px round 0 0 16px 16px);
   transition: clip-path 250ms var(--ease);
 }
 .notch.open {
@@ -42,12 +42,12 @@ body,
   transition-duration: 400ms;
 }
 
-/* Top strip: tabs | status | spare. Only the 200px status column sits inside
+/* Top strip: tabs | status | spare. Only the 240px status column sits inside
    the collapsed pill, so the tabs are clipped away when collapsed. */
 .strip {
   height: 32px;
   display: grid;
-  grid-template-columns: 1fr 200px 1fr;
+  grid-template-columns: minmax(0, 1fr) 240px minmax(0, 1fr);
   align-items: center;
 }
 .status {
@@ -56,18 +56,45 @@ body,
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
+.pill-clock {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pill-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.pill-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.pill-battery .lvl {
+  fill: var(--fg);
+}
+.pill-battery.charging .lvl {
+  fill: #5ad08a;
+}
+.pill-battery.low .lvl {
+  fill: #ff6b5a;
+}
 .tabs {
   display: flex;
-  gap: 1px;
-  padding-left: 8px;
+  gap: 0;
+  padding-left: 6px; /* 6 + 5 x 20px tabs fits the 110px beside the pill */
   padding-top: 4px;
 }
 .tab-btn {
-  width: 23px;
+  width: 20px;
   height: 24px;
   display: grid;
   place-items: center;
@@ -300,6 +327,8 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
+  overflow: hidden;
 }
 .pill-art {
   width: 18px;
@@ -742,4 +771,8 @@ ul {
   .notch.open {
     transition: none;
   }
+}
+
+.strip-time:empty {
+  display: none;
 }
