@@ -36,11 +36,15 @@ const FPS: [number, string][] = [
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)} MB`;
 
 /** Wisp settings: its own window, created when opened and gone when closed. */
-interface VoiceState {
+interface VoiceOptions {
   enabled: boolean;
   hotkey: string;
+  language: string; // "" = Windows speech language
+}
+interface VoiceState extends VoiceOptions {
   ok: boolean;
-  language: string;
+  systemLanguage: string;
+  languages: [string, string][];
 }
 
 export default function Settings() {
@@ -102,12 +106,12 @@ export default function Settings() {
     }
   }
 
-  async function updateVoice(patch: Partial<{ enabled: boolean; hotkey: string }>) {
+  async function updateVoice(patch: Partial<VoiceOptions>) {
     if (!voice) return;
     setVoiceMsg(null);
     try {
-      const next = await invoke<{ enabled: boolean; hotkey: string }>("voice_set_options", {
-        options: { enabled: voice.enabled, hotkey: voice.hotkey, ...patch },
+      const next = await invoke<VoiceOptions>("voice_set_options", {
+        options: { enabled: voice.enabled, hotkey: voice.hotkey, language: voice.language, ...patch },
       });
       setVoice({ ...voice, ...next, ok: true });
       if (patch.hotkey) {
@@ -302,9 +306,20 @@ export default function Settings() {
             </button>
           </div>
           <p className="st-muted small">
-            Try “open Chrome”, “set a timer for ten minutes”, “pause”, “next song” or “coffee on”. Runs offline with
-            Windows speech ({voice.language || "system language"}); the mic is only on while you hold the key.
+            Try “open Chrome”, “close Chrome”, “close this window”, “set a timer for ten minutes”, “pause”, “next song” or
+            “coffee on”. Runs offline with Windows speech; the mic is only on while you hold the key.
           </p>
+          <label className="st-field">
+            <span>Speech language</span>
+            <select value={voice.language} onChange={(e) => updateVoice({ language: e.target.value })}>
+              <option value="">Windows default ({voice.systemLanguage || "system"})</option>
+              {voice.languages.map(([tag, name]) => (
+                <option key={tag} value={tag}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
           <form
             className="st-row tight"
             onSubmit={(e) => {
