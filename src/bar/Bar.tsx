@@ -480,7 +480,28 @@ export default function Bar() {
       )}
 
       <div className="island" ref={island} role="toolbar" aria-label="Wisp taskbar">
-        <button className="bar-start" aria-label="Start" title="Start" onClick={() => invoke("bar_start")}>
+        <button
+          className="bar-start"
+          aria-label="Windows Start"
+          title="Windows Start: your apps, All apps, search"
+          onClick={() => invoke("bar_windows_start")}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+            <defs>
+              <linearGradient id="wisp-flame" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0" stopColor="#b46a1c" />
+                <stop offset="0.6" stopColor="#f5b25a" />
+                <stop offset="1" stopColor="#fff3d6" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M12 2.5c1.2 3.2 5.5 5.6 5.5 10.2a5.5 5.5 0 0 1-11 0c0-2.4 1.3-3.9 2.6-5.2.2 1.6.9 2.6 1.9 3.1-.3-3 .3-5.6 1-8.1z"
+              fill="url(#wisp-flame)"
+            />
+            <circle cx="12" cy="13.4" r="2.1" fill="#fff" opacity="0.85" />
+          </svg>
+        </button>
+        <button className="bar-start" aria-label="Wisp Start" title="Wisp Start: pins, groups, power" onClick={() => invoke("bar_start")}>
           <span className="start-dot" />
         </button>
         <span className="bar-sep" />
