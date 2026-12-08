@@ -1,5 +1,5 @@
-mod bar;
 mod clipboard;
+mod dock;
 mod files;
 mod launcher;
 mod media;
@@ -7,12 +7,9 @@ mod notch;
 mod notes;
 mod plugins;
 mod power;
-mod qs;
 mod settings;
 mod shelf;
 mod startup;
-mod taskbar;
-mod tray;
 mod tools;
 mod voice;
 mod wallpaper;
@@ -62,7 +59,8 @@ fn already_running() -> bool {
 pub fn run() {
     // Run by the uninstaller: bring the Windows taskbar back and exit.
     if std::env::args().any(|a| a == "--restore-taskbar") {
-        taskbar::restore();
+        dock::clear();
+        dock::undo_old_hide();
         return;
     }
     if already_running() {
@@ -74,6 +72,10 @@ pub fn run() {
             notch::notch_set_region,
             notch::notch_focus,
             power::set_coffee,
+            power::power_status,
+            dock::dock_options,
+            dock::dock_set_options,
+            dock::dock_restart_explorer,
             clipboard::clipboard_list,
             clipboard::clipboard_copy,
             clipboard::clipboard_pin,
@@ -120,27 +122,6 @@ pub fn run() {
             wallpaper::wall_set_options,
             wallpaper::wall_add,
             wallpaper::wall_open_folder,
-            bar::bar_set_region,
-            bar::bar_options,
-            bar::bar_set_options,
-            bar::bar_set_replace,
-            tray::bar_tray,
-            tray::bar_tray_click,
-            bar::bar_start,
-            bar::bar_windows_start,
-            bar::bar_windows,
-            bar::bar_activate,
-            bar::bar_close,
-            bar::bar_status,
-            bar::bar_volume,
-            bar::bar_quick_settings,
-            bar::bar_taskbar_pins,
-            bar::bar_set_volume,
-            bar::bar_preview_show,
-            bar::bar_preview_hide,
-            qs::qs_state,
-            qs::qs_set_radio,
-            qs::qs_set_brightness,
             voice::voice_options,
             voice::voice_set_options,
             startup::startup_state,
@@ -156,7 +137,6 @@ pub fn run() {
             files::init(app.handle());
             watcher::start(app.handle().clone());
             wallpaper::init(app.handle());
-            bar::init(app.handle());
             voice::init(app.handle());
             tray(app.handle())?;
             Ok(())
@@ -166,7 +146,6 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 wallpaper::stop(app); // the normal wallpaper shows again
-                bar::shutdown(); // give the reserved strip back
                 watcher::stop();
                 files::save_if_dirty();
             }

@@ -35,7 +35,6 @@ const ICON_PX: i32 = 48;
 /// Focus juggling right after opening (e.g. from the tray menu) is ignored.
 const OPEN_GRACE: Duration = Duration::from_millis(400);
 static SHOWN_AT: Mutex<Option<Instant>> = Mutex::new(None);
-static HIDDEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 // ---------- window ----------
 
@@ -84,50 +83,31 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
 /// Hotkey handler: open on the monitor with the cursor, or close if open.
 pub fn toggle(app: &AppHandle) {
-    open(app, false);
+    open(app);
 }
 
-/// Start button on the island bar: the launcher as a Start panel above it.
-pub fn show_start(app: &AppHandle) {
-    // Pressing Start while the panel is open: the click on the bar already
-    // hid it (it lost focus), so don't open it straight back up.
-    if HIDDEN_AT.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
-        return;
-    }
-    open(app, true);
-}
-
-fn open(app: &AppHandle, start: bool) {
+fn open(app: &AppHandle) {
     let Some(win) = app.get_webview_window(LABEL) else { return };
     if win.is_visible().unwrap_or(false) {
         hide(&win);
         return;
     }
-    let s = win.scale_factor().unwrap_or(1.0);
-    let anchor = if start { crate::bar::island_top_center() } else { None };
-    if let Some((cx, top)) = anchor {
-        // The panel's bottom edge (inside its shadow margin) just above the island.
-        let x = cx - (WIN_W * s / 2.0) as i32;
-        let y = top - (WIN_H * s) as i32 + (12.0 * s) as i32;
+    let mut cur = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut cur);
+    }
+    if let Ok(Some(m)) = win.monitor_from_point(cur.x as f64, cur.y as f64) {
+        let ms = m.scale_factor();
+        let x = m.position().x + (m.size().width as i32 - (WIN_W * ms) as i32) / 2;
+        let y = m.position().y + (m.size().height as f64 * 0.2) as i32;
         let _ = win.set_position(PhysicalPosition::new(x, y));
-    } else {
-        let mut cur = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut cur);
-        }
-        if let Ok(Some(m)) = win.monitor_from_point(cur.x as f64, cur.y as f64) {
-            let ms = m.scale_factor();
-            let x = m.position().x + (m.size().width as i32 - (WIN_W * ms) as i32) / 2;
-            let y = m.position().y + (m.size().height as f64 * 0.2) as i32;
-            let _ = win.set_position(PhysicalPosition::new(x, y));
-        }
     }
     *SHOWN_AT.lock().unwrap() = Some(Instant::now());
     set_dormant(&win, false);
     let _ = win.show();
     let _ = win.set_focus();
     focus_page(&win);
-    let _ = win.emit("launcher-show", start);
+    let _ = win.emit("launcher-show", ());
 }
 
 // ---------- hotkey ----------
@@ -271,7 +251,6 @@ fn hide(win: &WebviewWindow) {
         return;
     }
     let _ = win.hide();
-    *HIDDEN_AT.lock().unwrap() = Some(Instant::now());
     set_dormant(win, true);
 }
 

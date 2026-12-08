@@ -8,6 +8,7 @@
 //! - EVENT_SYSTEM_FOREGROUND (WinEvent hook): remembers the last other app
 //!   with focus. WebView2 activates the notch on click, so collapsing hands
 //!   focus back and Ctrl+V after a clipboard click lands in your app.
+//! - "TaskbarCreated": Explorer restarted, so the dock style goes back on.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::OnceLock;
@@ -16,7 +17,7 @@ use tauri::{AppHandle, Manager};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, APPBARDATA};
+use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, APPBARDATA};
 use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -33,8 +34,6 @@ use crate::notch;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static WATCHER: AtomicIsize = AtomicIsize::new(0);
 static PREV_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
-static BEFORE_US: AtomicIsize = AtomicIsize::new(0);
-static US_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const WM_APPBAR: u32 = WM_APP + 1;
 const CLIP_TIMER: usize = 1;
 const CLIP_SETTLE_MS: u32 = 150;
@@ -42,12 +41,7 @@ const WM_WALL_HOOKS: u32 = WM_APP + 3;
 const WALL_TIMER: usize = 2;
 const WALL_SETTLE_MS: u32 = 250;
 static WALL_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
-const WM_BAR_HOOKS: u32 = WM_APP + 4;
-const BAR_TIMER: usize = 3;
-const BAR_SETTLE_MS: u32 = 120;
 const WM_SET_VOICE_MSG: u32 = crate::voice::WM_SET_VOICE;
-const WM_TASKBAR_MSG: u32 = crate::taskbar::WM_TASKBAR;
-static BAR_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 pub fn start(app: AppHandle) {
     let _ = APP.set(app);
@@ -86,11 +80,12 @@ pub fn start(app: AppHandle) {
         let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_ACDC_POWER_SOURCE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
-        // The bar may have started before this window existed: place it now.
-        crate::bar::reposition();
-        // Hide the Windows taskbar if the bar replaces it, or put it back if
-        // a previous run didn't get to (crash).
-        crate::taskbar::recover_if_needed(crate::bar::replacing());
+        // Undo the old island bar's hidden taskbar if it was left behind, then
+        // put the dock style on the real taskbar (off the thread: it waits on Explorer).
+        crate::dock::undo_old_hide();
+        std::thread::spawn(|| {
+            let _ = crate::dock::apply();
+        });
         // Remember the last app (not us) that had focus, to hand focus back.
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -125,13 +120,10 @@ unsafe extern "system" fn on_foreground(
     if hwnd.is_invalid() {
         return;
     }
-    // One of Wisp's own windows came to the front: remember what was in front
-    // just before (the Windows Start button uses this to act as a toggle).
+    // Wisp's own windows don't count.
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     if pid == std::process::id() {
-        BEFORE_US.store(PREV_FOREGROUND.load(Ordering::SeqCst), Ordering::SeqCst);
-        US_AT.store(now_ms(), Ordering::SeqCst);
         return;
     }
     // Never hand focus back to the taskbar.
@@ -141,24 +133,6 @@ unsafe extern "system" fn on_foreground(
     if class != "Shell_TrayWnd" && class != "Shell_SecondaryTrayWnd" {
         PREV_FOREGROUND.store(hwnd.0 as isize, Ordering::SeqCst);
     }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
-/// True if the Windows Start menu (or its search) was in front right before
-/// a Wisp window was clicked, i.e. the click just closed Start.
-pub fn start_was_just_open() -> bool {
-    if now_ms().saturating_sub(US_AT.load(Ordering::SeqCst)) > 1500 {
-        return false;
-    }
-    let h = HWND(BEFORE_US.load(Ordering::SeqCst) as _);
-    if h.is_invalid() {
-        return false;
-    }
-    let exe = crate::launcher::exe_of(h).to_ascii_lowercase();
-    exe.ends_with("\\startmenuexperiencehost.exe") || exe.ends_with("\\searchhost.exe")
 }
 
 /// If the notch has focus, give it back to the app that had it before.
@@ -266,77 +240,6 @@ pub fn hwnd() -> Option<HWND> {
     }
 }
 
-pub fn appbar_data(hwnd: HWND) -> APPBARDATA {
-    appbar(hwnd)
-}
-
-/// Drop any reserved strip but stay registered for fullscreen notifications.
-pub fn reset_appbar() {
-    if let Some(h) = hwnd() {
-        let mut abd = appbar(h);
-        unsafe {
-            SHAppBarMessage(ABM_REMOVE, &mut abd);
-            let mut abd = appbar(h);
-            SHAppBarMessage(ABM_NEW, &mut abd);
-        }
-    }
-}
-
-/// The last app (not Wisp) that had focus.
-pub fn prev_foreground() -> isize {
-    PREV_FOREGROUND.load(Ordering::SeqCst)
-}
-
-/// Window-list hooks for the island bar (installed only while it's on).
-pub fn bar_hooks(on: bool) {
-    if let Some(h) = hwnd() {
-        unsafe {
-            let _ = PostMessageW(Some(h), WM_BAR_HOOKS, WPARAM(on as usize), LPARAM(0));
-        }
-    }
-}
-
-fn set_bar_hooks(on: bool) {
-    let mut hooks = BAR_HOOKS.lock().unwrap();
-    for h in hooks.drain(..) {
-        unsafe {
-            let _ = UnhookWinEvent(HWINEVENTHOOK(h as *mut c_void));
-        }
-    }
-    if !on {
-        return;
-    }
-    // Windows appearing/closing, title changes, focus and minimize.
-    for (a, b) in [
-        (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
-        (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
-        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-    ] {
-        let h = unsafe { SetWinEventHook(a, b, None, Some(on_bar_change), 0, 0, WINEVENT_OUTOFCONTEXT) };
-        if !h.is_invalid() {
-            hooks.push(h.0 as isize);
-        }
-    }
-}
-
-unsafe extern "system" fn on_bar_change(
-    _hook: HWINEVENTHOOK,
-    _event: u32,
-    _hwnd: HWND,
-    id_object: i32,
-    id_child: i32,
-    _thread: u32,
-    _time: u32,
-) {
-    if id_object != OBJID_WINDOW.0 || id_child != 0 {
-        return;
-    }
-    if let Some(h) = hwnd() {
-        unsafe { SetTimer(Some(h), BAR_TIMER, BAR_SETTLE_MS, None) };
-    }
-}
-
 fn appbar(hwnd: HWND) -> APPBARDATA {
     APPBARDATA {
         cbSize: size_of::<APPBARDATA>() as u32,
@@ -344,6 +247,12 @@ fn appbar(hwnd: HWND) -> APPBARDATA {
         uCallbackMessage: WM_APPBAR,
         ..Default::default()
     }
+}
+
+/// Explorer broadcasts this after it (re)creates the taskbar.
+fn taskbar_created_msg() -> u32 {
+    static MSG: OnceLock<u32> = OnceLock::new();
+    *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
 }
 
 fn notch_window() -> Option<tauri::WebviewWindow> {
@@ -359,18 +268,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if let Some(win) = notch_window() {
                 notch::show(&win, !full);
             }
-            crate::bar::set_visible(!full);
-            LRESULT(0)
-        }
-        WM_APPBAR if wp.0 as u32 == ABN_POSCHANGED => {
-            crate::bar::reposition();
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
             if let Some(win) = notch_window() {
                 notch::place(&win);
             }
-            crate::bar::reposition();
             LRESULT(0)
         }
         crate::launcher::WM_SET_HOTKEY => {
@@ -389,20 +292,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_SET_VOICE_MSG => LRESULT(crate::voice::apply(hwnd) as isize),
-        WM_TASKBAR_MSG => {
-            if wp.0 == 1 {
-                crate::taskbar::hide();
-            } else {
-                crate::taskbar::restore();
-            }
-            LRESULT(0)
-        }
-        m if m == crate::taskbar::taskbar_created_msg() => {
-            // Explorer restarted and made a new taskbar: hide that one too.
-            if crate::taskbar::is_hidden() {
-                crate::taskbar::hide();
-                crate::tray::on_taskbar_created();
-            }
+        m if m == taskbar_created_msg() => {
+            // Explorer restarted: its new taskbar needs the dock style again.
+            crate::dock::on_taskbar_created();
             LRESULT(0)
         }
         WM_HOTKEY if wp.0 as i32 == crate::launcher::HOTKEY_ID => {
@@ -412,7 +304,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
-            crate::bar::status_changed(); // battery % or charger changed
+            // Battery % or charger changed.
             if let Some(app) = APP.get() {
                 use tauri::Emitter;
                 let _ = app.emit_to(notch::LABEL, "power-status", ());
@@ -437,15 +329,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_BAR_HOOKS => {
-            set_bar_hooks(wp.0 != 0);
-            LRESULT(0)
-        }
-        WM_TIMER if wp.0 == BAR_TIMER => {
-            let _ = unsafe { KillTimer(Some(hwnd), BAR_TIMER) };
-            crate::bar::windows_changed();
-            LRESULT(0)
-        }
         WM_WALL_HOOKS => {
             set_wall_hooks(wp.0 != 0);
             LRESULT(0)
@@ -468,10 +351,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_CLOSE => {
-            // Quitting: the Windows taskbar always comes back.
-            if crate::taskbar::is_hidden() {
-                crate::taskbar::restore();
-            }
+            // Quitting: the taskbar goes back to its normal look.
+            crate::dock::clear();
             let mut abd = appbar(hwnd);
             unsafe {
                 let _ = RemoveClipboardFormatListener(hwnd);

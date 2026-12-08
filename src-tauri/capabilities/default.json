@@ -6,8 +6,7 @@
     "notch",
     "launcher",
     "settings",
-    "wallpaper",
-    "bar"
+    "wallpaper"
   ],
   "permissions": [
     "core:default",

@@ -36,6 +36,15 @@ const FPS: [number, string][] = [
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)} MB`;
 
 /** Wisp settings: its own window, created when opened and gone when closed. */
+interface DockOptions {
+  enabled: boolean;
+  zoom: boolean;
+}
+interface DockState extends DockOptions {
+  /** The add-on is loaded in Explorer right now. */
+  loaded: boolean;
+}
+
 interface StartupState {
   enabled: boolean;
   current: boolean;
@@ -61,8 +70,10 @@ export default function Settings() {
   const [hotkey, setHotkey] = useState("");
   const [hotkeyInput, setHotkeyInput] = useState("");
   const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
-  const [bar, setBar] = useState<{ enabled: boolean; reserve: boolean; replace: boolean } | null>(null);
-  const [barBusy, setBarBusy] = useState(false);
+  const [dock, setDock] = useState<DockState | null>(null);
+  const [dockBusy, setDockBusy] = useState(false);
+  const [dockMsg, setDockMsg] = useState<string | null>(null);
+  const [restartAsk, setRestartAsk] = useState(false);
   const [startup, setStartup] = useState<StartupState | null>(null);
   const [startupMsg, setStartupMsg] = useState<string | null>(null);
   const [voice, setVoice] = useState<VoiceState | null>(null);
@@ -77,7 +88,7 @@ export default function Settings() {
       setHotkey(h.label);
       if (!h.ok) setHotkeyMsg(`${h.label} is used by another app. Pick another one.`);
     });
-    invoke<{ enabled: boolean; reserve: boolean; replace: boolean }>("bar_options").then(setBar);
+    invoke<DockState>("dock_options").then(setDock);
     invoke<StartupState>("startup_state").then(setStartup);
     invoke<VoiceState>("voice_options").then((v) => {
       setVoice(v);
@@ -104,15 +115,30 @@ export default function Settings() {
     }
   }
 
-  async function updateBar(patch: Partial<{ enabled: boolean; reserve: boolean; replace: boolean }>) {
-    if (!bar) return;
-    const next = { ...bar, ...patch };
-    setBarBusy(true);
+  async function updateDock(patch: Partial<DockOptions>) {
+    if (!dock) return;
+    const next = { enabled: dock.enabled, zoom: dock.zoom, ...patch };
+    setDockBusy(true);
+    setDockMsg(null);
     try {
-      await invoke("bar_set_options", { options: next });
-      setBar(next);
+      await invoke("dock_set_options", { options: next });
+    } catch (e) {
+      setDockMsg(String(e));
     } finally {
-      setBarBusy(false);
+      setDockBusy(false);
+      invoke<DockState>("dock_options").then(setDock);
+    }
+  }
+
+  async function restartExplorer() {
+    if (!restartAsk) return setRestartAsk(true);
+    setRestartAsk(false);
+    setDockMsg(null);
+    try {
+      await invoke("dock_restart_explorer");
+      setDockMsg("Explorer restarted.");
+    } catch (e) {
+      setDockMsg(String(e));
     }
   }
 
@@ -276,39 +302,43 @@ export default function Settings() {
         <p className="st-muted small">Always pauses when the PC is locked or the display is off.</p>
       </section>
 
-      {bar && (
-        <section className="st-card" aria-labelledby="bar-h">
+      {dock && (
+        <section className="st-card" aria-labelledby="dock-h">
           <div className="st-row">
             <div>
-              <h2 id="bar-h">Island taskbar</h2>
+              <h2 id="dock-h">Taskbar style</h2>
               <p className="st-muted">
-                {!bar.enabled
-                  ? "Off. The Windows taskbar is unchanged."
-                  : bar.replace
-                    ? "On, replacing the Windows taskbar (it's hidden while Wisp runs)."
-                    : "On: Wisp's bar floats above the Windows taskbar."}
+                {dock.enabled
+                  ? "Dock: the Windows taskbar's apps float in a rounded pill. Tray, clock and widgets are hidden."
+                  : "Off. The Windows taskbar looks normal."}
               </p>
             </div>
             <button
-              className={`switch${bar.enabled ? " on" : ""}`}
+              className={`switch${dock.enabled ? " on" : ""}`}
               role="switch"
-              aria-checked={bar.enabled}
-              aria-label="Island taskbar"
-              disabled={barBusy}
-              onClick={() => updateBar({ enabled: !bar.enabled })}
+              aria-checked={dock.enabled}
+              aria-label="Dock style for the Windows taskbar"
+              disabled={dockBusy}
+              onClick={() => updateDock({ enabled: !dock.enabled })}
             >
               <span />
             </button>
           </div>
           <label className="st-check">
-            <input type="checkbox" checked={bar.replace} disabled={barBusy} onChange={(e) => updateBar({ replace: e.target.checked })} />
-            Replace the Windows taskbar (hides it; right-click Wisp's bar to bring it back)
+            <input type="checkbox" checked={dock.zoom} disabled={dockBusy || !dock.enabled} onChange={(e) => updateDock({ zoom: e.target.checked })} />
+            Icons grow when the mouse moves over them
           </label>
-          <label className="st-check">
-            <input type="checkbox" checked={bar.reserve} disabled={barBusy} onChange={(e) => updateBar({ reserve: e.target.checked })} />
-            Keep maximized windows above the bar (reserves a strip of the screen)
-          </label>
-          <p className="st-muted small">The Windows taskbar always comes back when you turn this off, quit Wisp or uninstall it. Starts with your Windows taskbar pins. Right-click any app on the bar to pin or unpin it, or to see its windows.</p>
+          <p className="st-muted small">
+            This changes the real taskbar from inside Explorer, so pins, previews, jump lists and Start all work as usual. Win+A opens quick
+            settings and Win+N notifications. Turning it off or quitting Wisp puts the normal taskbar back right away.
+          </p>
+          <div className="st-row tight">
+            <button className={`st-btn ghost${restartAsk ? " danger" : ""}`} onClick={restartExplorer} onBlur={() => setRestartAsk(false)}>
+              {restartAsk ? "Restart Explorer? Open folders close. Click again" : "Restart Explorer"}
+            </button>
+          </div>
+          <p className="st-muted small">Only if the taskbar ever looks wrong: a fresh Explorer starts clean.</p>
+          {dockMsg && <p className="st-muted small" role="status">{dockMsg}</p>}
         </section>
       )}
 

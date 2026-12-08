@@ -101,6 +101,10 @@ body:has(.st),
 .st-btn.ghost:hover:not(:disabled) {
   background: var(--btn-hover);
 }
+.st-btn.ghost.danger {
+  color: #ff9a8a;
+  border-color: #ff9a8a55;
+}
 .st-grid {
   list-style: none;
   margin: 10px 0 0;

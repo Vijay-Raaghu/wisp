@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { calc, convert, quick, score, SETTINGS, type Quick } from "./search";
 import { Clip, Cup, FileIcon, Folder, Note, Pin, Puzzle, Reset } from "../icons";
-import StartGrid, { gridIconKeys, loadGroups, saveGroups, type StartGroup } from "./StartGrid";
 import "./launcher.css";
 
 interface AppEntry {
@@ -142,11 +141,6 @@ export default function Launcher() {
   // stray Enter can never launch something by accident.
   const shownAt = useRef(0);
   // Opened from the island bar's Start button: show pins + all apps + power.
-  const [startMode, setStartMode] = useState(false);
-  const [powerConfirm, setPowerConfirm] = useState<string | null>(null);
-  const [groups, setGroups] = useState<StartGroup[]>(loadGroups);
-  const [addingTo, setAddingTo] = useState<string | null>(null);
-  const [showAll, setShowAll] = useState(false);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -164,14 +158,7 @@ export default function Launcher() {
       invoke<{ label: string; ok: boolean }>("launcher_hotkey").then((h) => setHotkey(h.label)).catch(() => {});
       requestAnimationFrame(() => input.current?.focus());
     };
-    const un = listen<boolean>("launcher-show", (e) => {
-      setStartMode(e.payload === true);
-      setPowerConfirm(null);
-      setAddingTo(null);
-      setShowAll(false);
-      setGroups(loadGroups());
-      refresh();
-    });
+    const un = listen("launcher-show", refresh);
     const unFiles = listen("files-ready", () => setFilesReady(true));
     return () => {
       un.then((f) => f());
@@ -334,28 +321,6 @@ export default function Launcher() {
       }
     }
 
-    if (startMode && empty && !mode && !web) {
-      // Start panel: every app, A to Z, under the pins.
-      [...apps]
-        .sort((x, y) => x.name.localeCompare(y.name))
-        .forEach((a, i) => {
-          const key = `app:${a.id}`;
-          if (pinned.has(key)) return;
-          out.push({
-            key,
-            title: a.name,
-            badge: "App",
-            iconKey: key,
-            rank: 1000 - i * 0.001,
-            run: () => invoke("launcher_open_app", { id: a.id, admin: false }).then(hide),
-            admin: () => invoke("launcher_open_app", { id: a.id, admin: true }).then(hide),
-            folder: hasFolder(a.id) ? () => invoke("launcher_app_folder", { id: a.id }).then(hide) : undefined,
-            pin: { key, title: a.name, kind: "app", ref: a.id },
-          });
-        });
-      return out.sort((x, y) => y.rank - x.rank);
-    }
-
     if (!mode || mode === "a") {
       for (const a of apps) {
         const key = `app:${a.id}`;
@@ -471,27 +436,13 @@ export default function Launcher() {
     }
 
     return out.sort((x, y) => y.rank - x.rank).slice(0, MAX_RESULTS);
-  }, [q, mode, web, apps, wins, clips, usage, pins, files, startMode, plugins]);
+  }, [q, mode, web, apps, wins, clips, usage, pins, files, plugins]);
 
   // Keep the selection in range and in view.
   useEffect(() => setSel(0), [query]);
   useEffect(() => {
     list.current?.children[sel]?.scrollIntoView({ block: "nearest" });
   }, [sel]);
-
-  // Start grid icons (pins + group apps).
-  useEffect(() => {
-    if (!startMode) return;
-    const keys = gridIconKeys(pins, groups).filter((k) => !(k in icons));
-    if (!keys.length) return;
-    invoke<Record<string, string>>("launcher_icons", { keys }).then((found) =>
-      setIcons((old) => {
-        const next = { ...old };
-        for (const k of keys) next[k] = found[k] ?? "";
-        return next;
-      }),
-    );
-  }, [startMode, pins, groups, icons]);
 
   // Icons only for what's on screen, cached in Rust.
   useEffect(() => {
@@ -645,21 +596,6 @@ export default function Launcher() {
 
   function activate(it: Item | undefined, how: "run" | "admin" | "folder" = "run") {
     if (!it || performance.now() - shownAt.current < OPEN_GUARD_MS) return;
-    // Filling a Start group: Enter / click adds the app instead of opening it.
-    if (addingTo) {
-      const key = it.pin?.kind === "app" ? it.pin.key : it.key;
-      if (!key.startsWith("app:")) return flash("Only apps can go in a group");
-      const g = groups.find((x) => x.id === addingTo);
-      if (!g) return;
-      const app = { id: key.slice(4), name: it.title };
-      if (!g.apps.some((a) => a.id === app.id)) {
-        const next = groups.map((x) => (x.id === addingTo ? { ...x, apps: [...x.apps, app] } : x));
-        setGroups(next);
-        saveGroups(next);
-      }
-      flash(`Added ${it.title} to ${g.name}`);
-      return;
-    }
     if (how === "run" && it.confirm && confirmKey !== it.key) {
       setConfirmKey(it.key);
       return;
@@ -697,14 +633,11 @@ export default function Launcher() {
     } else if (e.key === "Escape") {
       e.preventDefault();
       if (query) setQuery("");
-      else if (addingTo) setAddingTo(null);
-      else if (showAll) setShowAll(false);
       else hide();
     }
   }
 
-  const startGrid = startMode && !query && !showAll && !addingTo;
-  const cur = startGrid ? undefined : items[sel];
+  const cur = items[sel];
   const hints = cur
     ? [
         cur.hint ?? (cur.confirm && confirmKey === cur.key ? "↵ Confirm" : "↵ Open"),
@@ -716,7 +649,7 @@ export default function Launcher() {
     : [];
 
   return (
-    <div className={`lx-wrap${startMode ? " lx-start" : ""}`} onMouseDown={(e) => e.target === e.currentTarget && hide()}>
+    <div className="lx-wrap" onMouseDown={(e) => e.target === e.currentTarget && hide()}>
       <div className="lx-panel" role="dialog" aria-label="Wisp launcher">
         <div className="lx-input-row">
           {mode && <span className="lx-prefix">{PREFIXES[mode]}</span>}
@@ -729,13 +662,7 @@ export default function Launcher() {
               setConfirmKey(null);
             }}
             onKeyDown={onKey}
-            placeholder={
-              addingTo
-                ? "Find an app to add…"
-                : startMode
-                  ? "Search apps, files, settings…"
-                  : "Search apps, windows, settings… or type 15% of 80"
-            }
+            placeholder="Search apps, windows, settings… or type 15% of 80"
             spellCheck={false}
             autoComplete="off"
             aria-label="Search"
@@ -743,47 +670,7 @@ export default function Launcher() {
             aria-activedescendant={cur ? `lx-${sel}` : undefined}
           />
         </div>
-        {addingTo && (
-          <div className="sg-adding">
-            <span>
-              Adding apps to <strong>{groups.find((g) => g.id === addingTo)?.name}</strong>. Click an app or press Enter.
-            </span>
-            <button className="chip on" onClick={() => setAddingTo(null)}>
-              Done
-            </button>
-          </div>
-        )}
-        {startGrid ? (
-          <StartGrid
-            pins={pins}
-            groups={groups}
-            setGroups={setGroups}
-            icons={icons}
-            launchPin={(p) => {
-              if (performance.now() - shownAt.current < OPEN_GUARD_MS) return;
-              const run =
-                p.kind === "app"
-                  ? invoke("launcher_open_app", { id: p.ref, admin: false })
-                  : p.kind === "setting"
-                    ? invoke("launcher_open_uri", { uri: p.ref })
-                    : invoke("shelf_open", { path: p.ref });
-              run.then(hide);
-            }}
-            launchApp={(a) => {
-              if (performance.now() - shownAt.current < OPEN_GUARD_MS) return;
-              used(`app:${a.id}`);
-              invoke("launcher_open_app", { id: a.id, admin: false }).then(hide);
-            }}
-            addTo={(id) => {
-              setAddingTo(id);
-              input.current?.focus();
-            }}
-            showAll={() => {
-              setShowAll(true);
-              input.current?.focus();
-            }}
-          />
-        ) : items.length > 0 && (
+        {items.length > 0 && (
           <ul className="lx-list" id="lx-results" role="listbox" ref={list}>
             {items.map((it, i) => {
               const icon = it.image ?? (it.iconKey ? icons[it.iconKey] : undefined);
@@ -815,31 +702,6 @@ export default function Launcher() {
               );
             })}
           </ul>
-        )}
-        {startMode && !query && (
-          <div className="lx-power" role="group" aria-label="Power">
-            {(
-              [
-                ["lock", "Lock"],
-                ["sleep", "Sleep"],
-                ["restart", "Restart"],
-                ["shutdown", "Shut down"],
-              ] as const
-            ).map(([action, label]) => (
-              <button
-                key={action}
-                className={`lx-power-btn${powerConfirm === action ? " confirm" : ""}`}
-                onClick={() => {
-                  if (performance.now() - shownAt.current < OPEN_GUARD_MS) return;
-                  if (action !== "lock" && powerConfirm !== action) return setPowerConfirm(action);
-                  hide();
-                  invoke("launcher_system", { action });
-                }}
-              >
-                {powerConfirm === action ? `${label}? Click again` : label}
-              </button>
-            ))}
-          </div>
         )}
         <div className="lx-foot">
           <span className="lx-hints">
