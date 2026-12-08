@@ -19,3 +19,22 @@ pub fn set_coffee(app: AppHandle, on: bool) -> Result<(), String> {
     })
     .map_err(|e| e.to_string())
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    has_battery: bool,
+    battery: u8,
+    charging: bool,
+}
+
+/// Battery level and charger state for the notch (the watcher sends
+/// "power-status" when either changes).
+#[tauri::command]
+pub fn power_status() -> Status {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut ps = SYSTEM_POWER_STATUS::default();
+    let _ = unsafe { GetSystemPowerStatus(&mut ps) };
+    let has_battery = ps.BatteryFlag != 128 && ps.BatteryFlag != 255 && ps.BatteryLifePercent != 255;
+    Status { has_battery, battery: ps.BatteryLifePercent.min(100), charging: ps.ACLineStatus == 1 }
+}

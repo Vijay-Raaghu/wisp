@@ -28,7 +28,7 @@ interface Power {
 function usePower() {
   const [power, setPower] = useState<Power | null>(null);
   useEffect(() => {
-    const load = () => invoke<Power>("bar_status").then(setPower).catch(() => {});
+    const load = () => invoke<Power>("power_status").then(setPower).catch(() => {});
     load();
     const un = listen("power-status", load);
     return () => {

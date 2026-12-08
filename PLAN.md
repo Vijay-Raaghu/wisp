@@ -150,6 +150,9 @@ Spotlight/Raycast-style single box that does many things. Own design and code.
 The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pays off on 30/60 fps wallpapers, which is why 20 fps stays the default.
 
 ### Phase 4 — Start menu + taskbar polish
+
+> Removed 2026-12-08: the island bar, its Start panel, quick settings and previews are gone. The user wanted the real Windows taskbar restyled instead of a second bar (see "Dock style for the real taskbar" below). Notes kept for history.
+
 - [x] Custom Start menu with app groups the user defines
 - [x] Taskbar/dock: own always-on-top bar, running-window icons, live previews, quick settings
 - [x] Auto-hide in fullscreen, always-available restore of native taskbar (the native taskbar is never touched, by the user's choice)
@@ -196,6 +199,9 @@ The cap costs a little more than it saves on a 24 fps clip (canvas copy); it pay
 - Note: Claude Code runs inside the Claude app's MSIX sandbox, so anything it launches writes AppData/HKCU into `%LOCALAPPDATA%\Packages\Claude_*\LocalCache` instead of the real locations. The user installs with `scripts/install-wisp.cmd` (double-click in Explorer), which copies those test-time settings over if the user has none, then runs the installer.
 - Checked: silent install/uninstall (in the sandbox) created and removed the files, shortcuts and Installed apps entry; installed Wisp ran from the Start menu shortcut with the new icon; the Settings switch wrote the right Run value and removed it again.
 ### Taskbar replacement (2026-11-29)
+
+> Removed 2026-12-08 together with the island bar (hide mode, tray stand-in). Wisp undoes a leftover hidden taskbar from these versions on start and with `--restore-taskbar`.
+
 User asked for Wisp's bar to replace the Windows taskbar, not sit on top of it.
 - [x] `taskbar.rs`: Settings → Island taskbar → "Replace the Windows taskbar", or right-click the bar → Hide/Show Windows taskbar. Hiding = taskbar set to auto-hide (frees its screen space) + its windows hidden; a WinEvent hook on Explorer's process (show events only) re-hides it if Explorer shows it; "TaskbarCreated" (Explorer restart) re-applies. The bar then sits at the bottom edge with its own 60 px strip.
 - [x] Reversible: the user's own auto-hide setting is saved first (`taskbarRestore` in settings.json). Turning it off, the bar menu, quitting Wisp, `wisp.exe --restore-taskbar` (run by the uninstaller) all show it again and restore the setting. Startup restores it if a previous run didn't.
@@ -212,6 +218,18 @@ User asked for Wisp's bar to replace the Windows taskbar, not sit on top of it.
 
 **Idle with plugins (launcher closed):** 0.05 % CPU, 251 MB private RAM (unchanged).
 
+### Dock style for the real taskbar (2026-12-08)
+User: change the design of the existing Windows taskbar (like Fenn does), don't hide it. Choices: dock only (tray/clock hidden; time and battery are in the notch), icon zoom on, remove Wisp's bar, own code only (open-source projects used as reference, no GPL code copied).
+- [x] `src-tauri/tap/wisp_tap.cpp` (C++/WinRT, ~500 lines) builds `wisp_tap.dll`; `build.rs` compiles it with MSVC and `dock.rs` embeds it. Wisp writes it next to the exe as `tap\wisp_tap-<build id>.dll` and loads it into the Explorer that owns `Shell_TrayWnd` with `InitializeXamlDiagnosticsEx` (Microsoft's public XAML Diagnostics API; endpoint name must be `VisualDiagConnection<n>`, an empty diagnostics-DLL argument).
+- The add-on gets the taskbar's XAML tree (Windows 11 build 26300: `Taskbar.TaskbarFrame` > `RootGrid` > `TaskbarBackground` (`BackgroundFill`, `BackgroundStroke`) + `TaskbarFrameRepeater` (a full-width `ItemsRepeater` holding Start, Search, Task View, apps) + `ScreenEdgeStroke`; `SystemTray.SystemTrayFrame` beside it) and restyles it in place: background, top line, tray and widgets button collapsed; a rounded `Border` (the system's own taskbar brush, 14 px corners, 3 px gaps) inserted behind the buttons and sized to them after each layout pass; icons (`#Icon`) scale up to 1.4x by pointer distance (cosine falloff, composition implicit animation, 110 ms) via a handled-events-too `PointerMoved` on the row.
+- Every change is a local value (cleared with `ClearValue`) or an element it added, so off = exactly the normal taskbar, no restart. Errors are caught (never reach Explorer) and logged to `%TEMP%\wisp-tap.log`. `WM_TAP_DUMP` writes the tree + counters to `%TEMP%\wisp-taskbar-tree.txt` for new Windows builds.
+- Control: a message-only window `WispTapWindow` on the taskbar's XAML thread (set flags, dump, version). A newer copy retires the older one in the same Explorer (Wisp updated). Explorer restart (`TaskbarCreated`) → re-load after 2 s. Quit / `--restore-taskbar` (uninstaller) → off. Settings → Taskbar style: switch, icon zoom, "Restart Explorer" (Restart Manager, two clicks) as the last resort. First run after the update turns it on if the old island bar was in use.
+- Removed: `bar.rs`, `tray.rs`, `taskbar.rs`, `qs.rs`, `src/bar`, the launcher's Start panel (`StartGrid.tsx`). The notch's battery moved to `power::power_status`.
+- Windows Defender flagged the first build as `Trojan:Win64/DLLHijack.MK!MTB` (machine-learning false positive, common for tools that load into Explorer). The user added folder exclusions for `src-tauri	arget` and `%LOCALAPPDATA%\Wisp`.
+- Checked on screen: dock pill around Start…last app, tray/widgets gone, icons zoom with neighbours and settle back; quit → normal taskbar; restart → reuses the loaded copy; `--restore-taskbar` → normal. Counters: zero callbacks over an idle minute.
+
+**Idle with the dock on:** Wisp 0.03 % CPU, 201 MB private RAM (−50 MB: no bar window). Explorer 31–63 ms per 45 s with the style off vs 78 ms on (under 0.02 % either way).
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.
@@ -221,7 +239,7 @@ User asked for Wisp's bar to replace the Windows taskbar, not sit on top of it.
 
 ## Risks
 
-- Windows has no official way to replace the taskbar; hiding it is a workaround.
+- Windows has no official way to restyle the taskbar; the dock relies on its internal XAML element names, which a Windows update can change (the add-on then simply finds nothing to style; the dump shows the new names).
 - Global Alt+Space may clash with the system menu or Fenn. Close Fenn first or change the hotkey.
 - Overlays cannot draw over exclusive-fullscreen games (borderless windowed works).
 - Live wallpaper costs GPU/battery on bare desktop; keep loops short and small.
