@@ -31,3 +31,4 @@ if not defined SETUP (
 echo Starting the installer: %SETUP%
 start "" "%SETUP%"
 endlocal
+

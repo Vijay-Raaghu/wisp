@@ -227,3 +227,97 @@ kbd {
     transition: none;
   }
 }
+
+/* Taskbar dock theme */
+.st-dock {
+  border: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.st-dock:disabled {
+  opacity: 0.5;
+}
+.st-dock legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+.st-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.st-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #121213;
+  outline: 1px solid #ffffff12;
+  outline-offset: -1px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+}
+.st-preset:hover:not(:disabled) {
+  background: #1d1d20;
+}
+.st-preset.on {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.st-preset span:last-child {
+  padding: 0 2px 2px;
+}
+/* Inner radius 6 + padding 6 = the button's 12 */
+.st-swatch {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 52px;
+  border-radius: 6px;
+  padding-bottom: 6px;
+  background: linear-gradient(135deg, #3b1d6e 0%, #b0306a 55%, #f08a3c 100%);
+  overflow: hidden;
+}
+.st-swatch-pill {
+  display: flex;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.st-swatch-pill i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.9);
+}
+.st-swatch-pill.light i {
+  background: rgba(20, 20, 24, 0.75);
+}
+.st-color {
+  width: 44px;
+  height: 28px;
+  padding: 0 2px;
+  border-radius: 8px;
+  border: 1px solid #ffffff1f;
+  background: #121213;
+}
+.st-range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.st-range input {
+  width: 180px;
+  accent-color: var(--accent);
+}
+.st-range output {
+  width: 42px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
