@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Folder, Plus } from "../icons";
@@ -36,9 +36,61 @@ const FPS: [number, string][] = [
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)} MB`;
 
 /** Wisp settings: its own window, created when opened and gone when closed. */
+interface DockTheme {
+  preset: string;
+  glass: boolean;
+  tint: string;
+  alpha: number;
+  radius: number;
+  icon: number;
+  dots: boolean;
+  search: boolean;
+  tray: boolean;
+  bounce: boolean;
+}
 interface DockOptions {
   enabled: boolean;
   zoom: boolean;
+  theme: DockTheme;
+}
+
+/** Looks only: colour, glass and strength. Size, corners and toggles stay as set. */
+const DOCK_PRESETS: { id: string; name: string; look: Pick<DockTheme, "glass" | "tint" | "alpha"> }[] = [
+  { id: "dark", name: "Dark glass", look: { glass: true, tint: "#1c1c1e", alpha: 0.45 } },
+  { id: "light", name: "Light glass", look: { glass: true, tint: "#f5f5f7", alpha: 0.35 } },
+  { id: "clear", name: "Clear glass", look: { glass: true, tint: "#ffffff", alpha: 0.08 } },
+  { id: "violet", name: "Violet glass", look: { glass: true, tint: "#5b3fd6", alpha: 0.4 } },
+  { id: "midnight", name: "Midnight", look: { glass: false, tint: "#0b0b0f", alpha: 0.92 } },
+];
+const DOCK_SAVE_MS = 200;
+
+/** "#rrggbb" + alpha -> rgba() for the little previews. */
+function rgba(hex: string, a: number) {
+  const n = parseInt(hex.replace("#", ""), 16) || 0;
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
+/** A tiny dock over a wallpaper-like gradient, in the given look. */
+function DockSwatch({ look }: { look: Pick<DockTheme, "glass" | "tint" | "alpha"> }) {
+  const n = parseInt(look.tint.replace("#", ""), 16) || 0;
+  const light = 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255) > 150 && look.alpha >= 0.25;
+  return (
+    <span className="st-swatch" aria-hidden="true">
+      <span
+        className={`st-swatch-pill${light ? " light" : ""}`}
+        style={{
+          // Acrylic adds its own frost, so glass previews a bit stronger than the raw tint.
+          background: rgba(look.tint, look.glass ? Math.min(1, look.alpha * 0.8 + 0.15) : look.alpha),
+          backdropFilter: look.glass ? "blur(8px) saturate(1.5)" : "none",
+        }}
+      >
+        <i />
+        <i />
+        <i />
+        <i />
+      </span>
+    </span>
+  );
 }
 interface DockState extends DockOptions {
   /** The add-on is loaded in Explorer right now. */
@@ -74,6 +126,7 @@ export default function Settings() {
   const [dockBusy, setDockBusy] = useState(false);
   const [dockMsg, setDockMsg] = useState<string | null>(null);
   const [restartAsk, setRestartAsk] = useState(false);
+  const dockSave = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [startup, setStartup] = useState<StartupState | null>(null);
   const [startupMsg, setStartupMsg] = useState<string | null>(null);
   const [voice, setVoice] = useState<VoiceState | null>(null);
@@ -117,7 +170,8 @@ export default function Settings() {
 
   async function updateDock(patch: Partial<DockOptions>) {
     if (!dock) return;
-    const next = { enabled: dock.enabled, zoom: dock.zoom, ...patch };
+    clearTimeout(dockSave.current);
+    const next = { enabled: dock.enabled, zoom: dock.zoom, theme: dock.theme, ...patch };
     setDockBusy(true);
     setDockMsg(null);
     try {
@@ -128,6 +182,19 @@ export default function Settings() {
       setDockBusy(false);
       invoke<DockState>("dock_options").then(setDock);
     }
+  }
+
+  /** Theme edits show on the taskbar right away; saving waits for a short pause (sliders). */
+  function setTheme(patch: Partial<DockTheme>, preset = "custom") {
+    if (!dock) return;
+    const next = { ...dock, theme: { ...dock.theme, ...patch, preset } };
+    setDock(next);
+    clearTimeout(dockSave.current);
+    dockSave.current = setTimeout(() => {
+      invoke("dock_set_options", { options: { enabled: next.enabled, zoom: next.zoom, theme: next.theme } }).catch((e) =>
+        setDockMsg(String(e)),
+      );
+    }, DOCK_SAVE_MS);
   }
 
   async function restartExplorer() {
@@ -309,7 +376,7 @@ export default function Settings() {
               <h2 id="dock-h">Taskbar style</h2>
               <p className="st-muted">
                 {dock.enabled
-                  ? "Dock: the Windows taskbar's apps float in a rounded pill. Tray, clock and widgets are hidden."
+                  ? "Dock: the Windows taskbar's apps float in a glass pill. Move the mouse to the bottom-right corner for the tray and clock."
                   : "Off. The Windows taskbar looks normal."}
               </p>
             </div>
@@ -324,10 +391,80 @@ export default function Settings() {
               <span />
             </button>
           </div>
-          <label className="st-check">
-            <input type="checkbox" checked={dock.zoom} disabled={dockBusy || !dock.enabled} onChange={(e) => updateDock({ zoom: e.target.checked })} />
-            Icons grow when the mouse moves over them
-          </label>
+          <fieldset className="st-dock" disabled={!dock.enabled}>
+            <legend className="st-label">Theme</legend>
+            <div className="st-presets" role="radiogroup" aria-label="Dock theme">
+              {DOCK_PRESETS.map((p) => {
+                const on = dock.theme.preset === p.id;
+                return (
+                  <button key={p.id} role="radio" aria-checked={on} className={`st-preset${on ? " on" : ""}`} onClick={() => setTheme(p.look, p.id)}>
+                    <DockSwatch look={p.look} />
+                    <span>{p.name}</span>
+                  </button>
+                );
+              })}
+              <button
+                role="radio"
+                aria-checked={dock.theme.preset === "custom"}
+                className={`st-preset${dock.theme.preset === "custom" ? " on" : ""}`}
+                onClick={() => setTheme({})}
+              >
+                <DockSwatch look={dock.theme} />
+                <span>Custom</span>
+              </button>
+            </div>
+
+            <div className="st-field">
+              <label htmlFor="dock-tint">Colour</label>
+              <input id="dock-tint" type="color" className="st-color" value={dock.theme.tint} onChange={(e) => setTheme({ tint: e.target.value })} />
+            </div>
+            <div className="st-field">
+              <label htmlFor="dock-alpha">{dock.theme.glass ? "Tint strength" : "Opacity"}</label>
+              <span className="st-range">
+                <input id="dock-alpha" type="range" min={0} max={100} value={Math.round(dock.theme.alpha * 100)} onChange={(e) => setTheme({ alpha: Number(e.target.value) / 100 })} />
+                <output htmlFor="dock-alpha">{Math.round(dock.theme.alpha * 100)}%</output>
+              </span>
+            </div>
+            <div className="st-field">
+              <label htmlFor="dock-radius">Corners</label>
+              <span className="st-range">
+                <input id="dock-radius" type="range" min={0} max={22} value={dock.theme.radius} onChange={(e) => setTheme({ radius: Number(e.target.value) })} />
+                <output htmlFor="dock-radius">{dock.theme.radius} px</output>
+              </span>
+            </div>
+            <div className="st-field">
+              <label htmlFor="dock-icon">Icon size</label>
+              <span className="st-range">
+                <input id="dock-icon" type="range" min={24} max={32} step={2} value={dock.theme.icon} onChange={(e) => setTheme({ icon: Number(e.target.value) })} />
+                <output htmlFor="dock-icon">{dock.theme.icon} px</output>
+              </span>
+            </div>
+
+            <label className="st-check">
+              <input type="checkbox" checked={dock.theme.glass} onChange={(e) => setTheme({ glass: e.target.checked })} />
+              Glass: blur the wallpaper behind the dock
+            </label>
+            <label className="st-check">
+              <input type="checkbox" checked={dock.zoom} disabled={dockBusy} onChange={(e) => updateDock({ zoom: e.target.checked })} />
+              Icons grow when the mouse moves over them
+            </label>
+            <label className="st-check">
+              <input type="checkbox" checked={dock.theme.bounce} onChange={(e) => setTheme({ bounce: e.target.checked })} />
+              Bounce when an app opens
+            </label>
+            <label className="st-check">
+              <input type="checkbox" checked={dock.theme.dots} onChange={(e) => setTheme({ dots: e.target.checked })} />
+              Dots under open apps
+            </label>
+            <label className="st-check">
+              <input type="checkbox" checked={dock.theme.search} onChange={(e) => setTheme({ search: e.target.checked })} />
+              Search box as an icon
+            </label>
+            <label className="st-check">
+              <input type="checkbox" checked={dock.theme.tray} onChange={(e) => setTheme({ tray: e.target.checked })} />
+              Tray and clock slide in at the bottom-right corner (off: always hidden)
+            </label>
+          </fieldset>
           <p className="st-muted small">
             This changes the real taskbar from inside Explorer, so pins, previews, jump lists and Start all work as usual. Win+A opens quick
             settings and Win+N notifications. Turning it off or quitting Wisp puts the normal taskbar back right away.

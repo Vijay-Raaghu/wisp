@@ -36,19 +36,80 @@ const DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wisp_tap.dll"));
 const CLSID: GUID = GUID::from_u128(0x6e2a4c7b_1d3e_4b6f_8a9e_47b90e1f5c2d);
 const WM_TAP_SET: u32 = WM_APP + 1;
 const WM_TAP_VERSION: u32 = WM_APP + 5;
+const COPY_THEME: usize = 0x5754_484D; // 'WTHM'
+
 const KEY: &str = "dock";
 const TIMEOUT_MS: u32 = 3000;
 
-#[derive(Serialize, Deserialize, Clone, Copy)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
     pub enabled: bool,
     pub zoom: bool,
+    pub theme: Theme,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { enabled: false, zoom: true }
+        Self { enabled: false, zoom: true, theme: Theme::default() }
+    }
+}
+
+/// The dock's look. Settings has presets that fill these in; every field can
+/// also be changed by hand.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Theme {
+    /// Name of the preset it came from, or "custom".
+    pub preset: String,
+    /// Acrylic glass (blurs the desktop behind) or a plain colour.
+    pub glass: bool,
+    /// "#rrggbb".
+    pub tint: String,
+    /// Tint strength 0..1.
+    pub alpha: f64,
+    pub radius: f64,
+    pub icon: f64,
+    pub dots: bool,
+    pub search: bool,
+    pub tray: bool,
+    pub bounce: bool,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            preset: "dark".into(),
+            glass: true,
+            tint: "#1c1c1e".into(),
+            alpha: 0.45,
+            radius: 15.0,
+            icon: 28.0,
+            dots: true,
+            search: true,
+            tray: true,
+            bounce: true,
+        }
+    }
+}
+
+impl Theme {
+    /// The add-on's format: "glass=1;tint=1c1c1e;alpha=0.45;...".
+    fn encode(&self) -> String {
+        let hex: String = self.tint.trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect();
+        let b = |v: bool| if v { 1 } else { 0 };
+        format!(
+            "glass={};tint={};alpha={:.2};radius={:.0};icon={:.0};dots={};search={};tray={};bounce={}",
+            b(self.glass),
+            if hex.len() == 6 { hex.as_str() } else { "1c1c1e" },
+            self.alpha.clamp(0.0, 1.0),
+            self.radius.clamp(0.0, 24.0),
+            self.icon.clamp(20.0, 34.0),
+            b(self.dots),
+            b(self.search),
+            b(self.tray),
+            b(self.bounce)
+        )
     }
 }
 
@@ -63,7 +124,7 @@ pub fn options() -> Options {
     Options { enabled: used_bar, ..Default::default() }
 }
 
-fn flags(o: Options) -> usize {
+fn flags(o: &Options) -> usize {
     if o.enabled { 1 | if o.zoom { 2 } else { 0 } } else { 0 }
 }
 
@@ -122,10 +183,10 @@ fn send(h: HWND, msg: u32, wp: usize) -> Option<usize> {
 type InitDiag = unsafe extern "system" fn(PCWSTR, u32, PCWSTR, PCWSTR, GUID, PCWSTR) -> HRESULT;
 
 /// Load the add-on into Explorer with the given flags.
-fn inject(flags: usize) -> Result<(), String> {
+fn inject(flags: usize, theme: &Theme) -> Result<(), String> {
     let pid = explorer_pid().ok_or("the Windows taskbar isn't running")?;
     let dll = HSTRING::from(dll_path()?.as_os_str());
-    let init = HSTRING::from(format!("{flags} {}", build_id()));
+    let init = HSTRING::from(format!("{flags} {} {}", build_id(), theme.encode()));
     unsafe {
         let xaml = LoadLibraryExW(w!("Windows.UI.Xaml.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).map_err(|e| e.to_string())?;
         let f = GetProcAddress(xaml, windows::core::s!("InitializeXamlDiagnosticsEx")).ok_or("XAML diagnostics not available")?;
@@ -145,9 +206,11 @@ fn inject(flags: usize) -> Result<(), String> {
 
 /// Bring the taskbar in line with the saved options (any thread; blocks a little).
 pub fn apply() -> Result<(), String> {
-    let f = flags(options());
+    let o = options();
+    let f = flags(&o);
     if let Some(h) = tap_window() {
         if send(h, WM_TAP_VERSION, 0) == Some(build_id() as usize) {
+            send_theme(h, &o.theme);
             send(h, WM_TAP_SET, f);
             return Ok(());
         }
@@ -158,7 +221,19 @@ pub fn apply() -> Result<(), String> {
     if f == 0 {
         return Ok(());
     }
-    inject(f)
+    inject(f, &o.theme)
+}
+
+/// Live theme change: the add-on rebuilds the dock with it.
+fn send_theme(h: HWND, theme: &Theme) {
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA;
+    let text: Vec<u16> = theme.encode().encode_utf16().collect();
+    let cd = COPYDATASTRUCT { dwData: COPY_THEME, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
+    let mut result = 0usize;
+    unsafe {
+        SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&cd as *const _ as isize), SMTO_ABORTIFHUNG, TIMEOUT_MS, Some(&mut result));
+    }
 }
 
 /// Put the taskbar back to normal now (quitting, uninstalling).

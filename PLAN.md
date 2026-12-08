@@ -230,6 +230,18 @@ User: change the design of the existing Windows taskbar (like Fenn does), don't 
 
 **Idle with the dock on:** Wisp 0.03 % CPU, 201 MB private RAM (−50 MB: no bar window). Explorer 31–63 ms per 45 s with the style off vs 78 ms on (under 0.02 % either way).
 
+### Dock v2: glass, themes, tray on hover (2026-12-08)
+User: "good but not better than other apps"; wants Fenn's customizable themes and macOS glassmorphism. Picked: bigger icons / real dock look, tray on hover, bounce + nicer motion, themes.
+- [x] Glass: the pill is an `AcrylicBrush` (HostBackdrop, so it blurs the wallpaper behind the taskbar) with a 1 px top-lit edge. Radius 15 = hover highlight 12 + 2 px inset + 1 px border (better-ui concentric rule).
+- [x] Real dock look: icons 28 px (Windows: 24), rounder hover highlights, 5 px dots under running apps instead of the dash, search box shrunk to an icon (its text and fill layer hidden; no Windows setting changed). Recycled buttons the repeater parks at x = -10044 are ignored when sizing the pill.
+- [x] Tray on hover: tray + clock hidden until the mouse reaches the bottom-right 56 px; then they slide up as their own glass pill and slide away 0.7 s after the mouse leaves (a timer checks the cursor only while the tray is out, because leaving the taskbar quickly doesn't always send PointerExited).
+- [x] Motion: a soft bounce (9 px, 650 ms, composition) when an app's running indicator appears (not for apps already open when the add-on loads); zoom 140 ms ease-out, capped so icons never clip at the taskbar's top edge; all of it off when Windows' "Animation effects" is off.
+- [x] Themes: Settings -> Taskbar style -> Theme: Dark glass, Light glass, Clear glass, Violet glass, Midnight, Custom (colour, tint strength, corners 0-22, icon size 24-32, glass on/off, zoom, bounce, dots, search icon, tray on hover). Changes show on the taskbar right away (WM_COPYDATA theme string, saved after a 200 ms pause). Light tints switch the taskbar's own glyphs to their dark version (RequestedTheme), dark tints to light.
+- Cleanup is step by step (one failure can't leave the rest applied); stopping a composition animation that never ran no longer throws.
+- Checked on screen: all presets live on the real taskbar, light glass with dark glyphs, icon size 28 -> 32 -> 28, tray slides in at the corner and away after leaving, zoom, bounce counter after opening Notepad.
+
+**Idle with dock v2:** Wisp 0.02 % CPU, 197 MB; Explorer 0.03 %; add-on counters unchanged over an idle minute.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.
