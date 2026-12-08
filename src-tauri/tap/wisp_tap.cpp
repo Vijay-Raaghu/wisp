@@ -40,6 +40,7 @@
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Data.h>
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
@@ -55,6 +56,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
+#pragma comment(lib, "advapi32.lib")
 #pragma comment(linker, "/EXPORT:DllGetClassObject,PRIVATE")
 #pragma comment(linker, "/EXPORT:DllCanUnloadNow,PRIVATE")
 
@@ -79,6 +81,7 @@ constexpr UINT WM_TAP_REFRESH = WM_APP + 3;
 constexpr UINT WM_TAP_RETIRE = WM_APP + 4;
 constexpr UINT WM_TAP_VERSION = WM_APP + 5;
 constexpr UINT WM_TAP_BOUNCE = WM_APP + 6;
+constexpr UINT WM_TAP_SEARCH = WM_APP + 7;
 constexpr ULONG_PTR COPY_THEME = 0x5754484D; // 'WTHM'
 constexpr wchar_t WINDOW_CLASS[] = L"WispTapWindow";
 constexpr unsigned STYLE = 1, ZOOM = 2;
@@ -152,9 +155,12 @@ static winrt::Windows::UI::Xaml::ElementTheme text_theme(Theme const& t) {
 
 // ---------- state (UI thread only, except the advise thread) ----------
 
-struct Button {
+struct TaskButton {
     weak_ref<FrameworkElement> button;
     weak_ref<FrameworkElement> icon;
+    weak_ref<UIElement> row;                        // the repeater it sits in (zoom coordinates)
+    Comp::CompositionPropertySet zoom{nullptr};     // its dock's pointer X and zoom amount
+    bool zoomed = false;                            // scale expression running
 };
 
 struct Dock {
@@ -164,7 +170,9 @@ struct Dock {
     Border pill{nullptr};
     event_token layout{};
     // Added with handledEventsToo: the buttons mark pointer events handled.
-    Obj onMove{nullptr}, onExit{nullptr}; // boxed PointerEventHandlers
+    Obj onMove{nullptr}, onEnter{nullptr}, onExit{nullptr}; // boxed PointerEventHandlers
+    Comp::CompositionPropertySet zoom{nullptr};  // X = pointer x on the row, Amount = 0..1
+    bool inside = false;
 };
 
 struct Tray {
@@ -193,10 +201,21 @@ static ULONGLONG g_loadedAt = 0;
 static std::vector<weak_ref<FrameworkElement>> g_frames;
 static std::vector<Dock> g_docks;
 static std::vector<Tray> g_trays;
-static std::vector<Button> g_buttons;
-static std::vector<weak_ref<FrameworkElement>> g_bounces; // running indicators that just appeared
-// Elements we changed a local value on, so turning off can clear exactly those.
-static std::vector<std::pair<weak_ref<DependencyObject>, DependencyProperty>> g_touched;
+static std::vector<TaskButton> g_buttons;
+static std::vector<weak_ref<FrameworkElement>> g_bounces; // icons to bounce (their app just opened)
+// Buttons whose app was running at the last check: a running indicator that
+// reappears on one of these (Windows rebuilds it on hover) isn't a launch.
+static std::vector<weak_ref<FrameworkElement>> g_running;
+
+// Every property we changed, with the value it had before. Windows' own
+// templates set many of these (icon 24 px, search box width) as local values,
+// so turning off must put that value back, not just clear ours.
+struct Touched {
+    weak_ref<DependencyObject> obj;
+    DependencyProperty prop{nullptr};
+    Obj original{nullptr}; // DependencyProperty::UnsetValue() when there was none
+};
+static std::vector<Touched> g_touched;
 
 static bool same(Obj const& a, Obj const& b) {
     return a && b && get_abi(a.as<IUnknown>()) == get_abi(b.as<IUnknown>());
@@ -208,11 +227,35 @@ static T lock(weak_ref<T> const& w) {
 }
 
 static void set_local(DependencyObject const& o, DependencyProperty const& p, Obj const& v) {
-    o.SetValue(p, v);
-    for (auto& [w, prop] : g_touched) {
-        if (prop == p && same(lock(w), o)) return;
+    bool known = false;
+    for (auto& t : g_touched) {
+        if (t.prop == p && same(lock(t.obj), o)) {
+            known = true;
+            break;
+        }
     }
-    g_touched.emplace_back(make_weak(o), p);
+    if (!known) {
+        auto orig = o.ReadLocalValue(p);
+        // A template binding can't be put back from outside, so leave those alone.
+        if (orig && orig.try_as<Data::BindingExpressionBase>() && !orig.try_as<Data::BindingExpression>()) return;
+        g_touched.push_back({make_weak(o), p, orig});
+    }
+    o.SetValue(p, v);
+}
+
+/// Put one property back exactly as Windows had it.
+static void restore(Touched const& t) {
+    auto o = lock(t.obj);
+    if (!o) return;
+    auto& orig = t.original;
+    if (!orig || same(orig, DependencyProperty::UnsetValue())) {
+        o.ClearValue(t.prop);
+    } else if (auto be = orig.try_as<Data::BindingExpression>()) {
+        if (auto fe = o.try_as<FrameworkElement>()) fe.SetBinding(t.prop, be.ParentBinding());
+        else o.ClearValue(t.prop);
+    } else {
+        o.SetValue(t.prop, orig);
+    }
 }
 
 /// Windows' "Animation effects" setting (Settings > Accessibility > Visual effects).
@@ -347,6 +390,7 @@ static void remove_dock(Dock& d) {
     if (auto rep = lock(d.repeater)) {
         if (d.layout) rep.LayoutUpdated(d.layout);
         if (d.onMove) rep.RemoveHandler(UIElement::PointerMovedEvent(), d.onMove);
+        if (d.onEnter) rep.RemoveHandler(UIElement::PointerEnteredEvent(), d.onEnter);
         if (d.onExit) rep.RemoveHandler(UIElement::PointerExitedEvent(), d.onExit);
     }
     if (auto root = lock(d.root)) {
@@ -359,47 +403,15 @@ static void remove_dock(Dock& d) {
 }
 
 // ---------- zoom ----------
+//
+// The dock's pointer position and zoom amount live in a composition property
+// set, and each icon's scale is an expression of them. The compositor
+// recomputes it every frame on its own thread, so the icons follow the mouse
+// smoothly: nothing is restarted per mouse move. Only entering and leaving the
+// dock animate (the amount goes 0 -> 1 -> 0).
 
-static Comp::Visual icon_visual(FrameworkElement const& icon) {
-    auto v = Hosting::ElementCompositionPreview::GetElementVisual(icon);
-    if (!v.ImplicitAnimations() && animations_on()) {
-        auto c = v.Compositor();
-        auto anim = c.CreateVector3KeyFrameAnimation();
-        anim.Target(L"Scale");
-        anim.InsertExpressionKeyFrame(1.0f, L"this.FinalValue", c.CreateCubicBezierEasingFunction({0.2f, 0}, {0, 1}));
-        anim.Duration(std::chrono::milliseconds(ZOOM_MS));
-        auto set = c.CreateImplicitAnimationCollection();
-        set.Insert(L"Scale", anim);
-        v.ImplicitAnimations(set);
-    }
-    // Grow upward from the bottom middle.
-    v.CenterPoint(float3{float(icon.ActualWidth() / 2), float(icon.ActualHeight()), 0});
-    return v;
-}
-
-static void zoom_to(DependencyObject const& relativeTo, double x) {
-    auto rel = relativeTo.as<UIElement>();
-    for (auto& b : g_buttons) {
-        auto btn = lock(b.button);
-        auto icon = lock(b.icon);
-        if (!btn || !icon || !btn.XamlRoot()) continue;
-        float s = 1;
-        if (x >= 0) {
-            auto at = btn.TransformToVisual(rel).TransformPoint({0, 0});
-            double d = std::fabs(at.X + btn.ActualWidth() / 2 - x);
-            if (d < ZOOM_REACH) {
-                double t = std::cos(d / ZOOM_REACH * 3.14159265 / 2); // 1 at the pointer, 0 at the edge
-                // Never taller than the space above the icon's bottom edge (the taskbar clips the rest).
-                double h = icon.ActualHeight();
-                double bottom = icon.TransformToVisual(rel).TransformPoint({0, 0}).Y + h;
-                double cap = h > 0 ? (bottom - 1) / h - 1 : 0;
-                s = 1 + float((std::min)(double(ZOOM_MAX), cap) * t * t);
-            }
-        }
-        auto v = icon_visual(icon);
-        if (std::fabs(v.Scale().x - s) > 0.01f) v.Scale(float3{s, s, 1});
-    }
-}
+static constexpr wchar_t ZOOM_EXPR[] =
+    L"Vector3(1, 1, 1) * (1 + dock.Amount * me.Cap * Pow(Cos(Clamp(Abs(dock.X - me.Cx) / me.Reach, 0, 1) * 1.5708), 2))";
 
 /// Stop an animation if one runs; Composition throws for a property that was never animated.
 static void stop(Comp::Visual const& v, wchar_t const* prop) {
@@ -409,15 +421,71 @@ static void stop(Comp::Visual const& v, wchar_t const* prop) {
     }
 }
 
+/// Where the icon sits on its row and how much it may grow (never past the taskbar's top edge).
+static void zoom_geometry(TaskButton& b) {
+    auto icon = lock(b.icon);
+    auto row = lock(b.row);
+    if (!icon || !row) return;
+    double w = icon.ActualWidth(), h = icon.ActualHeight();
+    auto at = icon.TransformToVisual(row).TransformPoint({0, 0});
+    double cap = h > 0 ? (std::min)(double(ZOOM_MAX), (at.Y + h - 1) / h - 1) : 0;
+    auto v = Hosting::ElementCompositionPreview::GetElementVisual(icon);
+    v.CenterPoint(float3{float(w / 2), float(h), 0}); // grow upward from the bottom middle
+    auto p = v.Properties();
+    p.InsertScalar(L"Cx", float(at.X + w / 2));
+    p.InsertScalar(L"Cap", float((std::max)(0.0, cap)));
+    p.InsertScalar(L"Reach", float(ZOOM_REACH));
+}
+
+static void zoom_attach(TaskButton& b) {
+    auto icon = lock(b.icon);
+    if (b.zoomed || !icon || !b.zoom) return;
+    auto v = Hosting::ElementCompositionPreview::GetElementVisual(icon);
+    v.ImplicitAnimations(nullptr); // from older versions
+    zoom_geometry(b);
+    auto e = v.Compositor().CreateExpressionAnimation(ZOOM_EXPR);
+    e.SetReferenceParameter(L"dock", b.zoom);
+    e.SetReferenceParameter(L"me", v.Properties());
+    v.StartAnimation(L"Scale", e);
+    b.zoomed = true;
+}
+
+static void zoom_detach(TaskButton& b) {
+    b.zoomed = false;
+    if (auto icon = lock(b.icon)) {
+        auto v = Hosting::ElementCompositionPreview::GetElementVisual(icon);
+        stop(v, L"Scale");
+        v.Scale(float3{1, 1, 1});
+    }
+}
+
+/// Ease the zoom amount in (pointer entered the dock) or out (left it).
+static void zoom_amount(Dock& d, float to) {
+    if (!d.zoom) return;
+    if (!animations_on()) {
+        d.zoom.InsertScalar(L"Amount", to);
+        return;
+    }
+    auto c = d.zoom.Compositor();
+    auto a = c.CreateScalarKeyFrameAnimation();
+    a.InsertExpressionKeyFrame(0.0f, L"this.StartingValue");
+    a.InsertKeyFrame(1.0f, to, c.CreateCubicBezierEasingFunction({0.2f, 0}, {0, 1}));
+    a.Duration(std::chrono::milliseconds(to > 0 ? ZOOM_MS : ZOOM_MS + 60));
+    d.zoom.StartAnimation(L"Amount", a);
+}
+
+static Dock* dock_of(Obj const& row) {
+    for (auto& d : g_docks) {
+        if (same(lock(d.repeater), row)) return &d;
+    }
+    return nullptr;
+}
+
 static void reset_icons() {
     for (auto& b : g_buttons) {
         try {
-            if (auto icon = lock(b.icon)) {
-                auto v = Hosting::ElementCompositionPreview::GetElementVisual(icon);
-                v.ImplicitAnimations(nullptr);
-                stop(v, L"Translation");
-                v.Scale(float3{1, 1, 1});
-            }
+            zoom_detach(b);
+            if (auto icon = lock(b.icon)) stop(Hosting::ElementCompositionPreview::GetElementVisual(icon), L"Translation");
         }
         GUARD(L"reset icon")
     }
@@ -448,11 +516,23 @@ static void run_bounces() {
     g_bounces.clear();
     if (!(g_flags & STYLE) || !g_theme.bounce || !animations_on()) return;
     for (auto& w : list) {
-        auto ind = lock(w);
-        if (!ind) continue;
-        auto btn = ancestor_of_type(ind, L"Taskbar.TaskListButton");
-        if (!btn) continue;
-        if (auto icon = find_named(btn, L"Icon")) bounce(icon);
+        if (auto icon = lock(w)) bounce(icon);
+    }
+}
+
+/// A running indicator was just added. Windows also rebuilds it when you hover
+/// a button, so it only counts as "app opened" if that button wasn't running.
+static void on_indicator(FrameworkElement const& ind) {
+    auto btn = ancestor_of_type(ind, L"Taskbar.TaskListButton");
+    if (!btn) return;
+    for (auto& w : g_running) {
+        if (same(lock(w), btn)) return;
+    }
+    g_running.push_back(make_weak(btn));
+    if (!g_wnd || !g_loadedAt || GetTickCount64() - g_loadedAt < BOUNCE_AFTER_MS) return;
+    if (auto icon = find_named(btn, L"Icon")) {
+        g_bounces.push_back(make_weak(icon));
+        PostMessageW(g_wnd, WM_TAP_BOUNCE, 0, 0);
     }
 }
 
@@ -595,12 +675,27 @@ static void setup_tray(FrameworkElement const& frame, Panel const& host) {
 // ---------- apply / clear ----------
 
 /// Undo everything. Each step on its own, so one failure can't leave the rest applied.
+static void want_search_icon(bool on);
+
 static void clear_all() {
-    for (auto& [w, p] : g_touched) {
+    want_search_icon(false);
+    // Newest first, so a property changed twice ends at its very first value.
+    for (auto it = g_touched.rbegin(); it != g_touched.rend(); ++it) {
         try {
-            if (auto o = lock(w)) o.ClearValue(p);
+            restore(*it);
+        } catch (hresult_error const& e) {
+            // Say what couldn't go back, to find it on new Windows builds.
+            std::wstring what = e.message().c_str();
+            try {
+                if (auto o = lock(it->obj)) {
+                    what += L" | on " + std::wstring(get_class_name(o));
+                    if (auto fe = o.try_as<FrameworkElement>()) what += L" #" + std::wstring(fe.Name());
+                }
+                if (it->original) what += L" | old value " + std::wstring(get_class_name(it->original));
+            } catch (...) {
+            }
+            log(L"restore value", what.c_str());
         }
-        GUARD(L"clear value")
     }
     g_touched.clear();
     for (auto& d : g_docks) {
@@ -619,17 +714,24 @@ static void clear_all() {
     g_trays.clear();
     reset_icons();
     g_buttons.clear();
+    g_running.clear();
 }
 
 static bool is_button(std::wstring const& t) {
     return t == L"Taskbar.TaskListButton" || t == L"Taskbar.ExperienceToggleButton";
 }
 
-/// Bigger icon, rounder hover highlight, dot instead of a dash.
-static void style_button(FrameworkElement const& btn) {
+/// Bigger icon, rounder hover highlight, dot instead of a dash. Returns
+/// whether the button shows a running indicator (its app is open).
+static bool style_button(FrameworkElement const& btn) {
     auto& t = g_theme;
+    bool running = false;
     double slot = (std::max)(44.0, t.icon + 16);
     set_local(btn, FrameworkElement::WidthProperty(), box_value(slot));
+    // The hover highlight's corners follow the button's own (a template binding).
+    if (auto c = btn.try_as<Control>()) {
+        set_local(c, Control::CornerRadiusProperty(), box_value(CornerRadiusHelper::FromUniformRadius(HOVER_RADIUS)));
+    }
     walk(btn, [&](DependencyObject const& o, int depth) {
         if (depth == 0) return true;
         auto fe = o.try_as<FrameworkElement>();
@@ -638,12 +740,10 @@ static void style_button(FrameworkElement const& btn) {
         if (name == L"Icon") {
             set_local(fe, FrameworkElement::WidthProperty(), box_value(t.icon));
             set_local(fe, FrameworkElement::HeightProperty(), box_value(t.icon));
-        } else if (name == L"BackgroundElement") {
-            if (auto b = fe.try_as<Border>()) {
-                set_local(b, Border::CornerRadiusProperty(), box_value(CornerRadiusHelper::FromUniformRadius(HOVER_RADIUS)));
-            }
-        } else if (name == L"RunningIndicator" && t.dots) {
-            if (auto r = fe.try_as<Shapes::Rectangle>()) {
+        } else if (name == L"RunningIndicator") {
+            running = true;
+            auto r = fe.try_as<Shapes::Rectangle>();
+            if (r && t.dots) {
                 set_local(r, FrameworkElement::WidthProperty(), box_value(DOT));
                 set_local(r, FrameworkElement::HeightProperty(), box_value(DOT));
                 set_local(r, Shapes::Rectangle::RadiusXProperty(), box_value(DOT / 2));
@@ -652,39 +752,66 @@ static void style_button(FrameworkElement const& btn) {
         }
         return true;
     });
+    return running;
 }
 
-/// The wide search box becomes a plain search icon like the other buttons.
-static void style_search(FrameworkElement const& box) {
-    auto& t = g_theme;
-    double slot = (std::max)(44.0, t.icon + 16);
-    if (auto outer = ancestor_of_type(box, L"SearchUx.SearchUI.SearchButtonControl")) {
-        set_local(outer, FrameworkElement::WidthProperty(), box_value(slot));
+// ---------- search box -> search icon ----------
+//
+// Windows' own "Search icon only" taskbar setting, switched from inside
+// Explorer (so it's the real setting, not a squeezed box). The user's value is
+// saved under HKCU\Software\Wisp\Taskbar first and put back when the dock
+// turns off; Wisp also restores it if this add-on isn't loaded (uninstall).
+
+constexpr wchar_t SEARCH_KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Search";
+constexpr wchar_t SAVE_KEY[] = L"Software\\Wisp\\Taskbar";
+constexpr wchar_t SEARCH_VALUE[] = L"SearchboxTaskbarMode";
+constexpr DWORD SEARCH_ICON = 1;
+constexpr DWORD NO_VALUE = 0xFFFFFFFF; // the user had no value at all
+
+static bool read_dword(wchar_t const* key, wchar_t const* name, DWORD& out) {
+    DWORD size = sizeof(out);
+    return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, &out, &size) == ERROR_SUCCESS;
+}
+
+static void write_dword(wchar_t const* key, wchar_t const* name, DWORD value) {
+    RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_DWORD, &value, sizeof(value));
+}
+
+/// Tell the taskbar its settings changed (it lives in this process).
+static void tray_settings_changed() {
+    for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"Shell_TrayWnd", nullptr));) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == GetCurrentProcessId()) SendMessageW(h, WM_SETTINGCHANGE, 0, LPARAM(L"TraySettings"));
     }
-    set_local(box, FrameworkElement::WidthProperty(), box_value(slot));
-    set_local(box, FrameworkElement::MinWidthProperty(), box_value(0.0));
-    walk(box, [&](DependencyObject const& o, int depth) {
-        if (depth == 0) return true;
-        auto fe = o.try_as<FrameworkElement>();
-        if (!fe) return true;
-        auto name = fe.Name();
-        if (name == L"SearchBoxButtonRootPanel") {
-            set_local(fe, FrameworkElement::WidthProperty(), box_value(slot));
-            set_local(fe, FrameworkElement::MinWidthProperty(), box_value(0.0));
-        } else if (name == L"BackgroundElement") {
-            // The box's own fill. Its visual states re-set the colour, so hide the layer.
-            set_local(fe, UIElement::VisibilityProperty(), box_value(Visibility::Collapsed));
-        } else if (name == L"Icon") {
-            double s = std::round(t.icon * 0.8);
-            set_local(fe, FrameworkElement::WidthProperty(), box_value(s));
-            set_local(fe, FrameworkElement::HeightProperty(), box_value(s));
-            set_local(fe, FrameworkElement::HorizontalAlignmentProperty(), box_value(HorizontalAlignment::Center));
-            set_local(fe, FrameworkElement::MarginProperty(), box_value(ThicknessHelper::FromUniformLength(0)));
-        } else if (name == L"SearchBoxTextBlock") {
-            set_local(fe, UIElement::VisibilityProperty(), box_value(Visibility::Collapsed));
-        }
-        return true;
-    });
+}
+
+static bool g_searchWanted = false;
+
+/// Runs from our own message (not inside a refresh), since the taskbar rebuilds its search button.
+static void apply_search_mode() {
+    bool want = g_searchWanted;
+    DWORD saved = 0;
+    bool hasSaved = read_dword(SAVE_KEY, SEARCH_VALUE, saved);
+    if (want) {
+        DWORD cur = 0;
+        bool hasCur = read_dword(SEARCH_KEY, SEARCH_VALUE, cur);
+        if (hasCur && cur == SEARCH_ICON) return;
+        if (!hasSaved) write_dword(SAVE_KEY, SEARCH_VALUE, hasCur ? cur : NO_VALUE);
+        write_dword(SEARCH_KEY, SEARCH_VALUE, SEARCH_ICON);
+        tray_settings_changed();
+    } else if (hasSaved) {
+        if (saved == NO_VALUE) RegDeleteKeyValueW(HKEY_CURRENT_USER, SEARCH_KEY, SEARCH_VALUE);
+        else write_dword(SEARCH_KEY, SEARCH_VALUE, saved);
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, SAVE_KEY, SEARCH_VALUE);
+        tray_settings_changed();
+    }
+}
+
+static void want_search_icon(bool on) {
+    if (g_searchWanted == on) return;
+    g_searchWanted = on;
+    if (g_wnd) PostMessageW(g_wnd, WM_TAP_SEARCH, 0, 0);
 }
 
 static void refresh() {
@@ -698,7 +825,9 @@ static void refresh() {
         return;
     }
     if (!g_loadedAt) g_loadedAt = GetTickCount64();
+    want_search_icon(g_theme.search);
     auto collapsed = box_value(Visibility::Collapsed);
+    std::vector<weak_ref<FrameworkElement>> running;
     for (auto& wf : g_frames) {
         auto frame = lock(wf);
         if (!frame || !frame.XamlRoot()) continue;
@@ -723,14 +852,17 @@ static void refresh() {
                 return false;
             } else if (name == L"TaskbarFrameRepeater" && !repeater) {
                 repeater = fe;
-            } else if (type == L"SearchUx.SearchUI.SearchBoxButton") {
-                if (g_theme.search) style_search(fe);
-                return false;
             } else if (is_button(type)) {
-                style_button(fe);
+                if (style_button(fe)) running.push_back(make_weak(fe));
                 if (auto icon = find_named(fe, L"Icon")) {
-                    bool known = false;
-                    for (auto& b : g_buttons) known |= same(lock(b.button), fe);
+                    TaskButton* known = nullptr;
+                    for (auto& b : g_buttons) {
+                        if (same(lock(b.button), fe)) known = &b;
+                    }
+                    if (known && !same(lock(known->icon), icon)) { // template rebuilt: new icon element
+                        zoom_detach(*known);
+                        known->icon = make_weak(icon);
+                    }
                     if (!known) g_buttons.push_back({make_weak(fe), make_weak(icon)});
                 }
                 return false;
@@ -770,33 +902,74 @@ static void refresh() {
             }
             root.Children().InsertAt(0, pill);
             dock->pill = pill;
+            dock->zoom = Hosting::ElementCompositionPreview::GetElementVisual(repeater).Compositor().CreatePropertySet();
+            dock->zoom.InsertScalar(L"X", -1000);
+            dock->zoom.InsertScalar(L"Amount", 0);
             // Buttons move when apps open or close; follow them after each layout pass.
             dock->layout = repeater.LayoutUpdated([](Obj const&, Obj const&) {
                 try {
                     for (auto& d : g_docks) place_pill(d);
+                    for (auto& b : g_buttons) {
+                        if (b.zoomed) zoom_geometry(b);
+                    }
                 }
                 GUARD(L"layout")
             });
+            // The pointer only updates two numbers; the compositor does the rest.
             dock->onMove = box_value(Input::PointerEventHandler([](Obj const& s, Input::PointerRoutedEventArgs const& e) {
                 try {
-                    if (!(g_flags & ZOOM)) return;
-                    auto rep = s.as<UIElement>();
-                    zoom_to(rep, e.GetCurrentPoint(rep).Position().X);
+                    Dock* d = dock_of(s);
+                    if (!d || !(g_flags & ZOOM)) return;
+                    auto row = s.as<UIElement>();
+                    d->zoom.InsertScalar(L"X", e.GetCurrentPoint(row).Position().X);
+                    if (!d->inside) {
+                        d->inside = true;
+                        zoom_amount(*d, 1);
+                    }
                 }
                 GUARD(L"zoom")
             }));
+            dock->onEnter = box_value(Input::PointerEventHandler([](Obj const& s, Input::PointerRoutedEventArgs const& e) {
+                try {
+                    Dock* d = dock_of(s);
+                    if (!d || !(g_flags & ZOOM)) return;
+                    auto row = s.as<UIElement>();
+                    d->zoom.InsertScalar(L"X", e.GetCurrentPoint(row).Position().X);
+                    d->inside = true;
+                    zoom_amount(*d, 1);
+                }
+                GUARD(L"zoom in")
+            }));
             dock->onExit = box_value(Input::PointerEventHandler([](Obj const& s, Input::PointerRoutedEventArgs const&) {
                 try {
-                    zoom_to(s.as<DependencyObject>(), -1);
+                    if (Dock* d = dock_of(s)) {
+                        d->inside = false;
+                        zoom_amount(*d, 0);
+                    }
                 }
                 GUARD(L"zoom out")
             }));
             repeater.AddHandler(UIElement::PointerMovedEvent(), dock->onMove, true);
+            repeater.AddHandler(UIElement::PointerEnteredEvent(), dock->onEnter, true);
             repeater.AddHandler(UIElement::PointerExitedEvent(), dock->onExit, true);
         }
         place_pill(*dock);
+        // Hook this row's icons up to its zoom.
+        for (auto& b : g_buttons) {
+            auto btn = lock(b.button);
+            if (!btn || !b.zoom) {
+                if (btn && same(VisualTreeHelper::GetParent(btn), repeater)) {
+                    b.row = make_weak(repeater.as<UIElement>());
+                    b.zoom = dock->zoom;
+                }
+            }
+            if (g_flags & ZOOM) zoom_attach(b);
+        }
     }
-    if (!(g_flags & ZOOM)) reset_icons();
+    g_running = std::move(running);
+    if (!(g_flags & ZOOM)) {
+        for (auto& b : g_buttons) zoom_detach(b);
+    }
 }
 
 static void queue_refresh() {
@@ -818,6 +991,17 @@ static void dump() {
              g_trays.size(), g_buttons.size(), g_flags, GetCurrentThreadId());
     fwprintf(f, L"layout callbacks: %llu, pill moves: %llu, refreshes: %llu, tree changes: %llu, bounces: %llu\n", g_nLayout, g_nPill,
              g_nRefresh, g_nTree, g_nBounce);
+    {
+        int zoomed = 0;
+        for (auto& b : g_buttons) zoomed += b.zoomed;
+        float amount = -1, x = -1;
+        if (!g_docks.empty() && g_docks[0].zoom) {
+            g_docks[0].zoom.TryGetScalar(L"Amount", amount);
+            g_docks[0].zoom.TryGetScalar(L"X", x);
+        }
+        fwprintf(f, L"zoom: %d of %zu icons attached, amount %.2f, x %.0f, inside %d\n", zoomed, g_buttons.size(), amount, x,
+                 g_docks.empty() ? -1 : int(g_docks[0].inside));
+    }
     fwprintf(f, L"theme: glass=%d tint=%06x alpha=%.2f radius=%.0f icon=%.0f dots=%d search=%d tray=%d bounce=%d\n", g_theme.glass,
              g_theme.tint, g_theme.alpha, g_theme.radius, g_theme.icon, g_theme.dots, g_theme.search, g_theme.tray, g_theme.bounce);
     fflush(f);
@@ -889,6 +1073,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_TAP_BOUNCE:
             run_bounces();
+            return 0;
+        case WM_TAP_SEARCH:
+            apply_search_mode();
             return 0;
         case WM_TAP_RETIRE: {
             g_flags = 0;
@@ -981,16 +1168,11 @@ struct Tap : implements<Tap, IObjectWithSite, IVisualTreeServiceCallback2> {
                     if (auto fe = obj.try_as<FrameworkElement>()) g_frames.push_back(make_weak(fe));
                 }
             }
-            // A running indicator appearing = an app just opened: bounce its icon
-            // (not for the ones already there when the add-on loaded).
-            if (mutation == Add && name == L"RunningIndicator" && g_wnd && g_loadedAt &&
-                GetTickCount64() - g_loadedAt > BOUNCE_AFTER_MS) {
+            // A running indicator appearing may mean an app just opened (see on_indicator).
+            if (mutation == Add && name == L"RunningIndicator" && g_wnd && (g_flags & STYLE)) {
                 Obj obj{nullptr};
                 if (SUCCEEDED(g_diag->GetIInspectableFromHandle(element.Handle, reinterpret_cast<::IInspectable**>(put_abi(obj))))) {
-                    if (auto fe = obj.try_as<FrameworkElement>()) {
-                        g_bounces.push_back(make_weak(fe));
-                        PostMessageW(g_wnd, WM_TAP_BOUNCE, 0, 0);
-                    }
+                    if (auto fe = obj.try_as<FrameworkElement>()) on_indicator(fe);
                 }
             }
             if (type.starts_with(L"Taskbar.") || type.starts_with(L"SystemTray.") || type.starts_with(L"SearchUx.") ||

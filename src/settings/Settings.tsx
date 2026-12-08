@@ -458,7 +458,7 @@ export default function Settings() {
             </label>
             <label className="st-check">
               <input type="checkbox" checked={dock.theme.search} onChange={(e) => setTheme({ search: e.target.checked })} />
-              Search box as an icon
+              Search box as an icon (Windows' own "Search icon only" setting while the dock is on; yours comes back when it's off)
             </label>
             <label className="st-check">
               <input type="checkbox" checked={dock.theme.tray} onChange={(e) => setTheme({ tray: e.target.checked })} />
