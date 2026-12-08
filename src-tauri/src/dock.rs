@@ -239,7 +239,45 @@ fn send_theme(h: HWND, theme: &Theme) {
 /// Put the taskbar back to normal now (quitting, uninstalling).
 pub fn clear() {
     if let Some(h) = tap_window() {
-        send(h, WM_TAP_SET, 0);
+        send(h, WM_TAP_SET, 0); // also puts the search box setting back
+    }
+    // If the add-on wasn't loaded (Explorer restarted, uninstall), undo its
+    // search-icon setting from the copy it saved.
+    restore_search_setting();
+}
+
+/// The add-on switches Windows' "Search icon only" taskbar setting while the
+/// dock is on, after saving the user's value under HKCU\Software\Wisp\Taskbar.
+fn restore_search_setting() {
+    use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD};
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, WM_SETTINGCHANGE};
+    const SEARCH: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Search");
+    const SAVED: PCWSTR = w!("Software\\Wisp\\Taskbar");
+    const VALUE: PCWSTR = w!("SearchboxTaskbarMode");
+    const NO_VALUE: u32 = 0xFFFF_FFFF; // the user had no value at all
+    unsafe {
+        let mut saved = 0u32;
+        let mut size = 4u32;
+        let ok = RegGetValueW(HKEY_CURRENT_USER, SAVED, VALUE, RRF_RT_REG_DWORD, None, Some(&mut saved as *mut u32 as *mut _), Some(&mut size));
+        if ok.0 != 0 {
+            return;
+        }
+        if saved == NO_VALUE {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, SEARCH, VALUE);
+        } else {
+            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, SEARCH, VALUE, REG_DWORD.0, Some(&saved as *const u32 as *const _), 4);
+        }
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, SAVED, VALUE);
+        let mut result = 0usize;
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(w!("TraySettings").as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            1000,
+            Some(&mut result),
+        );
     }
 }
 

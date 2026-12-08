@@ -242,6 +242,16 @@ User: "good but not better than other apps"; wants Fenn's customizable themes an
 
 **Idle with dock v2:** Wisp 0.02 % CPU, 197 MB; Explorer 0.03 %; add-on counters unchanged over an idle minute.
 
+### Dock v3: fixes from daily use (2026-12-08)
+User report: after quitting Wisp the taskbar was broken (huge icons, "Search" over its icon); hovering made icons "vibrate like drums"; animation laggy/jittery.
+- [x] Quit broke the taskbar: Windows' templates set many sizes (icon 24 px, search box width) as local values, and turning off used `ClearValue`, which wiped them. Now every change records `ReadLocalValue` first and puts exactly that back (bindings re-bound). Properties whose original is a template binding are never touched (it can't be restored from outside); the rounder hover highlight is now set on the button's own `CornerRadius`, which the highlight follows.
+- [x] Search icon: squeezing the search box flipped its internal mode and it stayed icon-only after restore. Now the add-on switches Windows' own "Search icon only" setting (`HKCU\...\Search\SearchboxTaskbarMode` = 1) from inside Explorer, after saving the user's value under `HKCU\Software\Wisp\Taskbar`, and puts it back when the dock turns off. Wisp restores the saved value itself if the add-on isn't loaded (Explorer restarted, uninstall).
+- [x] "Drums": Windows rebuilds a button's running indicator on hover, which looked like an app launch and bounced the icon. Bounce now only when a button goes from not running to running (checked against the last refresh).
+- [x] Jitter: zoom restarted a short animation on every mouse move. Now each icon's scale is a composition expression of the dock's pointer X and zoom amount (a property set); the pointer only updates two numbers and the compositor recomputes every frame; only entering/leaving animates the amount (140/200 ms).
+- Checked on a fresh Explorer: dock on -> hover back and forth: 0 bounces; open Calculator: 1 bounce; quit Wisp -> taskbar identical to untouched (search label at x=712 before and after, box 224 px, icons 24 px, tray/clock back), search setting 2 -> 1 -> 2, saved copy deleted, no restore errors logged.
+
+**Idle with dock v3:** Wisp 0.02 % CPU, 199 MB. Explorer's own background use was higher during this test (~600 ms per 40 s with the style off), and dock on / glass on / zoom on made no measurable difference; add-on counters unchanged over idle minutes.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.
