@@ -82,6 +82,8 @@ constexpr UINT WM_TAP_RETIRE = WM_APP + 4;
 constexpr UINT WM_TAP_VERSION = WM_APP + 5;
 constexpr UINT WM_TAP_BOUNCE = WM_APP + 6;
 constexpr UINT WM_TAP_SEARCH = WM_APP + 7;
+constexpr UINT WM_TAP_SHOW_TRAY = WM_APP + 8; // from the notch: bring the tray out for a moment
+constexpr ULONGLONG TRAY_GRACE_MS = 4000;
 constexpr ULONG_PTR COPY_THEME = 0x5754484D; // 'WTHM'
 constexpr wchar_t WINDOW_CLASS[] = L"WispTapWindow";
 constexpr unsigned STYLE = 1, ZOOM = 2;
@@ -182,6 +184,7 @@ struct Tray {
     DispatcherTimer hideTimer{nullptr};
     event_token zoneEnter{}, tick{};
     bool shown = false;
+    ULONGLONG graceUntil = 0; // opened from the notch: stay out a moment before checking the mouse
 };
 
 extern "C" IMAGE_DOS_HEADER __ImageBase; // this DLL's module handle
@@ -663,6 +666,7 @@ static void setup_tray(FrameworkElement const& frame, Panel const& host) {
                 double scale = f.XamlRoot() ? f.XamlRoot().RasterizationScale() : 1.0;
                 double w = (f.ActualWidth() + 16) * scale;
                 if (p.y >= r.top && p.x >= r.right - w) return; // still over the tray
+                if (GetTickCount64() < t->graceUntil) return;   // the mouse is on its way down
             }
             s.as<DispatcherTimer>().Stop();
             show_tray(*t, false);
@@ -1074,6 +1078,15 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TAP_BOUNCE:
             run_bounces();
             return 0;
+        case WM_TAP_SHOW_TRAY: {
+            if (!(g_flags & STYLE)) return 0;
+            for (auto& t : g_trays) {
+                show_tray(t, true);
+                t.graceUntil = GetTickCount64() + TRAY_GRACE_MS;
+                if (t.hideTimer) t.hideTimer.Start();
+            }
+            return g_trays.empty() ? 0 : 1;
+        }
         case WM_TAP_SEARCH:
             apply_search_mode();
             return 0;
@@ -1139,7 +1152,24 @@ struct Tap : implements<Tap, IObjectWithSite, IVisualTreeServiceCallback2> {
             g_tree = tree;
             g_self = self;
             // Advising blocks until the UI thread answers, so not on this thread.
-            std::thread([tree, self] { tree->AdviseVisualTreeChange(self.get()); }).detach();
+            // Usually this just works and an older copy (Wisp was updated) hands
+            // over once our first taskbar element arrives (ensure_window). If
+            // Explorer refuses a second watcher, ask the old copy to step down and
+            // retry for a moment; if it still refuses, the old copy has already
+            // put the normal taskbar back and Wisp asks for an Explorer restart.
+            std::thread([tree, self] {
+                HRESULT hr = tree->AdviseVisualTreeChange(self.get());
+                if (FAILED(hr)) {
+                    while (HWND old = FindWindowExW(HWND_MESSAGE, nullptr, WINDOW_CLASS, nullptr)) {
+                        if (!SendMessageW(old, WM_TAP_RETIRE, 0, 0)) break;
+                    }
+                    for (int i = 0; i < 25 && FAILED(hr); i++) {
+                        Sleep(200);
+                        hr = tree->AdviseVisualTreeChange(self.get());
+                    }
+                }
+                if (FAILED(hr)) log(L"advise", hresult_error(hr).message().c_str());
+            }).detach();
             return S_OK;
         } catch (...) {
             return E_FAIL;

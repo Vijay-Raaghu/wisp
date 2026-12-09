@@ -36,6 +36,7 @@ const DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wisp_tap.dll"));
 const CLSID: GUID = GUID::from_u128(0x6e2a4c7b_1d3e_4b6f_8a9e_47b90e1f5c2d);
 const WM_TAP_SET: u32 = WM_APP + 1;
 const WM_TAP_VERSION: u32 = WM_APP + 5;
+const WM_TAP_SHOW_TRAY: u32 = WM_APP + 8;
 const COPY_THEME: usize = 0x5754_484D; // 'WTHM'
 
 const KEY: &str = "dock";
@@ -221,7 +222,18 @@ pub fn apply() -> Result<(), String> {
     if f == 0 {
         return Ok(());
     }
-    inject(f, &o.theme)
+    inject(f, &o.theme)?;
+    // Explorer sometimes won't let a new copy in (seen after many loads in one
+    // long-running Explorer). Wait a moment for this version to answer.
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if let Some(h) = tap_window() {
+            if send(h, WM_TAP_VERSION, 0) == Some(build_id() as usize) {
+                return Ok(());
+            }
+        }
+    }
+    Err("Restart Explorer to update the dock".into())
 }
 
 /// Live theme change: the add-on rebuilds the dock with it.
@@ -374,6 +386,16 @@ pub async fn dock_options() -> DockState {
 pub async fn dock_set_options(options: Options) -> Result<(), String> {
     settings::set(KEY, serde_json::to_value(options).map_err(|e| e.to_string())?);
     apply()
+}
+
+/// The notch's "Tray icons" button: slide the real tray out at the bottom-right.
+#[tauri::command]
+pub async fn dock_show_tray() -> Result<(), String> {
+    let h = tap_window().ok_or("the dock style is off, so the tray is already on the taskbar")?;
+    match send(h, WM_TAP_SHOW_TRAY, 0) {
+        Some(1) => Ok(()),
+        _ => Err("turn on \"Tray and clock slide in\" in Wisp settings".into()),
+    }
 }
 
 #[tauri::command]

@@ -4,9 +4,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { COLLAPSED, EXPANDED, reducedMotion, setRegion, takeFocus } from "./notch";
 import { format, remainingOf, useTimer, type Timer } from "./timer";
-import { BatteryIcon, Clip, Cup, Home as HomeIcon, Note, Pipette, Tray } from "./icons";
+import { BatteryIcon, Clip, Cup, Grid, Home as HomeIcon, Note, Pipette, Sliders, Tray } from "./icons";
 import { useClock } from "./useClock";
 import Home from "./Home";
+import ControlsTab from "./ControlsTab";
+import WidgetsTab from "./WidgetsTab";
 import ClipboardTab from "./ClipboardTab";
 import NotesTab from "./NotesTab";
 import ShelfTab from "./ShelfTab";
@@ -38,9 +40,11 @@ function usePower() {
   return power;
 }
 
-type Tab = "home" | "clipboard" | "notes" | "shelf" | "tools";
+type Tab = "home" | "controls" | "widgets" | "clipboard" | "notes" | "shelf" | "tools";
 const TABS: { id: Tab; label: string; Icon: typeof HomeIcon }[] = [
   { id: "home", label: "Home", Icon: HomeIcon },
+  { id: "controls", label: "Controls", Icon: Sliders },
+  { id: "widgets", label: "Widgets", Icon: Grid },
   { id: "clipboard", label: "Clipboard", Icon: Clip },
   { id: "notes", label: "Notes", Icon: Note },
   { id: "shelf", label: "Shelf", Icon: Tray },
@@ -249,7 +253,7 @@ export default function App() {
               title={label}
               onClick={() => setTab(id)}
             >
-              <Icon size={15} />
+              <Icon size={14} />
             </button>
           ))}
         </nav>
@@ -267,6 +271,8 @@ export default function App() {
       </div>
       <div className="body" aria-hidden={!open} inert={!open}>
         {tab === "home" && <Home timer={timer} coffee={coffee} toggleCoffee={toggleCoffee} media={media} />}
+        {tab === "controls" && <ControlsTab active={open} />}
+        {tab === "widgets" && <WidgetsTab active={open} />}
         {tab === "clipboard" && <ClipboardTab active={open} />}
         {tab === "notes" && <NotesTab active={open} />}
         {tab === "shelf" && <ShelfTab items={shelf} dragOut={dragOut} />}

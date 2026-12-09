@@ -84,7 +84,9 @@ pub fn start(app: AppHandle) {
         // put the dock style on the real taskbar (off the thread: it waits on Explorer).
         crate::dock::undo_old_hide();
         std::thread::spawn(|| {
-            let _ = crate::dock::apply();
+            if let Err(e) = crate::dock::apply() {
+                toast(&e);
+            }
         });
         // Remember the last app (not us) that had focus, to hand focus back.
         let hook = SetWinEventHook(
@@ -246,6 +248,14 @@ fn appbar(hwnd: HWND) -> APPBARDATA {
         hWnd: hwnd,
         uCallbackMessage: WM_APPBAR,
         ..Default::default()
+    }
+}
+
+/// A short message in the notch pill.
+fn toast(text: &str) {
+    if let Some(app) = APP.get() {
+        use tauri::Emitter;
+        let _ = app.emit_to(notch::LABEL, "notch-command", serde_json::json!({ "type": "toast", "text": text }));
     }
 }
 
