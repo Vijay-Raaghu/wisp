@@ -11,6 +11,7 @@ mod power;
 mod settings;
 mod shelf;
 mod startup;
+mod taskbar;
 mod tools;
 mod tray;
 mod voice;
@@ -18,6 +19,7 @@ mod widgets;
 mod wifi;
 mod wallpaper;
 mod watcher;
+mod wdock;
 
 /// Tray icon: open the launcher (also works if Alt+Space is taken), quit.
 fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -64,7 +66,7 @@ pub fn run() {
     // Run by the uninstaller: bring the Windows taskbar back and exit.
     if std::env::args().any(|a| a == "--restore-taskbar") {
         dock::clear();
-        dock::undo_old_hide();
+        taskbar::restore();
         return;
     }
     if already_running() {
@@ -97,6 +99,13 @@ pub fn run() {
             dock::dock_set_options,
             dock::dock_restart_explorer,
             dock::dock_show_tray,
+            wdock::wdock_set_region,
+            wdock::wdock_set_glass,
+            wdock::wdock_windows,
+            wdock::wdock_activate,
+            wdock::wdock_close,
+            wdock::wdock_start,
+            wdock::wdock_taskbar_pins,
             tray::notch_tray,
             tray::notch_tray_click,
             clipboard::clipboard_list,
@@ -160,6 +169,7 @@ pub fn run() {
             launcher::create(app.handle())?;
             files::init(app.handle());
             watcher::start(app.handle().clone());
+            wdock::init(app.handle());
             wallpaper::init(app.handle());
             voice::init(app.handle());
             tray(app.handle())?;
@@ -170,6 +180,7 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 wallpaper::stop(app); // the normal wallpaper shows again
+                wdock::shutdown();
                 watcher::stop();
                 files::save_if_dirty();
             }

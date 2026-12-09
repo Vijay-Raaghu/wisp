@@ -6,7 +6,8 @@
     "notch",
     "launcher",
     "settings",
-    "wallpaper"
+    "wallpaper",
+    "wdock"
   ],
   "permissions": [
     "core:default",

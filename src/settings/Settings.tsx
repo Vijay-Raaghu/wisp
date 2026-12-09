@@ -50,7 +50,10 @@ interface DockTheme {
   bounce: boolean;
 }
 interface DockOptions {
+  /** Restyled Windows taskbar. */
   enabled: boolean;
+  /** Wisp's own dock (the Windows taskbar is hidden). */
+  own: boolean;
   zoom: boolean;
   theme: DockTheme;
 }
@@ -172,7 +175,7 @@ export default function Settings() {
   async function updateDock(patch: Partial<DockOptions>) {
     if (!dock) return;
     clearTimeout(dockSave.current);
-    const next = { enabled: dock.enabled, zoom: dock.zoom, theme: dock.theme, ...patch };
+    const next = { enabled: dock.enabled, own: dock.own, zoom: dock.zoom, theme: dock.theme, ...patch };
     setDockBusy(true);
     setDockMsg(null);
     try {
@@ -192,7 +195,7 @@ export default function Settings() {
     setDock(next);
     clearTimeout(dockSave.current);
     dockSave.current = setTimeout(() => {
-      invoke("dock_set_options", { options: { enabled: next.enabled, zoom: next.zoom, theme: next.theme } }).catch((e) =>
+      invoke("dock_set_options", { options: { enabled: next.enabled, own: next.own, zoom: next.zoom, theme: next.theme } }).catch((e) =>
         setDockMsg(String(e)),
       );
     }, DOCK_SAVE_MS);
@@ -372,27 +375,39 @@ export default function Settings() {
 
       {dock && (
         <section className="st-card" aria-labelledby="dock-h">
-          <div className="st-row">
-            <div>
-              <h2 id="dock-h">Taskbar style</h2>
-              <p className="st-muted">
-                {dock.enabled
-                  ? "Dock: the Windows taskbar's apps float in a glass pill. Move the mouse to the bottom-right corner for the tray and clock."
-                  : "Off. The Windows taskbar looks normal."}
-              </p>
-            </div>
-            <button
-              className={`switch${dock.enabled ? " on" : ""}`}
-              role="switch"
-              aria-checked={dock.enabled}
-              aria-label="Dock style for the Windows taskbar"
-              disabled={dockBusy}
-              onClick={() => updateDock({ enabled: !dock.enabled })}
-            >
-              <span />
-            </button>
+          <h2 id="dock-h">Taskbar</h2>
+          <div className="st-modes" role="radiogroup" aria-label="Taskbar">
+            {(
+              [
+                ["windows", "Windows", "The normal taskbar."],
+                ["restyled", "Restyled taskbar", "The real taskbar's apps in a glass pill."],
+                ["wisp", "Wisp dock", "Wisp's own Mac-style dock. The taskbar is hidden."],
+              ] as const
+            ).map(([id, name, hint]) => {
+              const mode = dock.own ? "wisp" : dock.enabled ? "restyled" : "windows";
+              const on = mode === id;
+              return (
+                <button
+                  key={id}
+                  role="radio"
+                  aria-checked={on}
+                  className={`st-mode${on ? " on" : ""}`}
+                  disabled={dockBusy}
+                  onClick={() => !on && updateDock({ enabled: id === "restyled", own: id === "wisp" })}
+                >
+                  <b>{name}</b>
+                  <span>{hint}</span>
+                </button>
+              );
+            })}
           </div>
-          <fieldset className="st-dock" disabled={!dock.enabled}>
+          {dock.own && (
+            <p className="st-muted small">
+              Tray icons, Wi-Fi, sound and the rest are in the notch (System tab). Click the Windows logo in the dock for Start, right-click an
+              icon to pin or close. Picking another option, quitting Wisp or uninstalling brings the taskbar back.
+            </p>
+          )}
+          <fieldset className="st-dock" disabled={!dock.enabled && !dock.own}>
             <legend className="st-label">Theme</legend>
             <div className="st-presets" role="radiogroup" aria-label="Dock theme">
               {DOCK_PRESETS.map((p) => {
@@ -457,6 +472,7 @@ export default function Settings() {
               <input type="checkbox" checked={dock.theme.dots} onChange={(e) => setTheme({ dots: e.target.checked })} />
               Dots under open apps
             </label>
+            {!dock.own && (<>
             <label className="st-check">
               <input type="checkbox" checked={dock.theme.search} onChange={(e) => setTheme({ search: e.target.checked })} />
               Search box as an icon (Windows' own "Search icon only" setting while the dock is on; yours comes back when it's off)
@@ -473,11 +489,12 @@ export default function Settings() {
                 <option value="hidden">Only in the notch (System tab)</option>
               </select>
             </div>
+            </>)}
           </fieldset>
-          <p className="st-muted small">
+          {dock.enabled && !dock.own && <p className="st-muted small">
             This changes the real taskbar from inside Explorer, so pins, previews, jump lists and Start all work as usual. Win+A opens quick
             settings and Win+N notifications. Turning it off or quitting Wisp puts the normal taskbar back right away.
-          </p>
+          </p>}
           <div className="st-row tight">
             <button className={`st-btn ghost${restartAsk ? " danger" : ""}`} onClick={restartExplorer} onBlur={() => setRestartAsk(false)}>
               {restartAsk ? "Restart Explorer? Open folders close. Click again" : "Restart Explorer"}
