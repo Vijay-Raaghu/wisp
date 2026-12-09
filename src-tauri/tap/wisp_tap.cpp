@@ -180,6 +180,7 @@ struct Dock {
     event_token layout{};
     // Added with handledEventsToo: the buttons mark pointer events handled.
     Obj onMove{nullptr}, onEnter{nullptr}, onExit{nullptr}; // boxed PointerEventHandlers
+    bool eased = false; // pill slides/grows to new sizes (set after its first placement)
     Comp::CompositionPropertySet zoom{nullptr};  // X = pointer x on the row, Amount = 0..1
     bool inside = false;
 };
@@ -881,22 +882,34 @@ static void refresh() {
                 repeater = fe;
             } else if (is_button(type)) {
                 if (style_button(fe)) running.push_back(make_weak(fe));
-                if (auto icon = find_named(fe, L"Icon")) {
-                    TaskButton* known = nullptr;
-                    for (auto& b : g_buttons) {
-                        if (same(lock(b.button), fe)) known = &b;
-                    }
-                    if (known && !same(lock(known->icon), icon)) { // template rebuilt: new icon element
-                        zoom_detach(*known);
-                        known->icon = make_weak(icon);
-                    }
-                    if (!known) g_buttons.push_back({make_weak(fe), make_weak(icon)});
-                }
                 return false;
             }
             return true;
         });
         if (!repeater) continue;
+        // Every item in the row zooms: apps, Start, Search, Task View. Windows
+        // rebuilds an item's icon on hover, so follow the current one.
+        for (int i = 0, n = VisualTreeHelper::GetChildrenCount(repeater); i < n; i++) {
+            auto item = VisualTreeHelper::GetChild(repeater, i).try_as<FrameworkElement>();
+            if (!item || type_of(item) == L"Taskbar.AugmentedEntryPointButton") continue;
+            FrameworkElement icon{nullptr};
+            walk(item, [&](DependencyObject const& o, int) {
+                if (icon) return false;
+                auto fe = o.try_as<FrameworkElement>();
+                if (fe && fe.Name() == L"Icon" && fe.Visibility() == Visibility::Visible && fe.ActualWidth() > 0) icon = fe;
+                return !icon;
+            });
+            if (!icon) continue;
+            TaskButton* known = nullptr;
+            for (auto& b : g_buttons) {
+                if (same(lock(b.button), item)) known = &b;
+            }
+            if (known && !same(lock(known->icon), icon)) {
+                zoom_detach(*known);
+                known->icon = make_weak(icon);
+            }
+            if (!known) g_buttons.push_back({make_weak(item), make_weak(icon)});
+        }
         auto root = VisualTreeHelper::GetParent(repeater).try_as<Panel>();
         if (!root) continue;
 
@@ -981,6 +994,25 @@ static void refresh() {
             repeater.AddHandler(UIElement::PointerExitedEvent(), dock->onExit, true);
         }
         place_pill(*dock);
+        if (!dock->eased && dock->pill && animations_on()) {
+            // Apps opening or closing: the pill grows and slides instead of snapping.
+            auto v = Hosting::ElementCompositionPreview::GetElementVisual(dock->pill);
+            auto c = v.Compositor();
+            auto ease = c.CreateCubicBezierEasingFunction({0.2f, 0}, {0, 1});
+            auto set = c.CreateImplicitAnimationCollection();
+            auto offset = c.CreateVector3KeyFrameAnimation();
+            offset.Target(L"Offset");
+            offset.InsertExpressionKeyFrame(1.0f, L"this.FinalValue", ease);
+            offset.Duration(std::chrono::milliseconds(240));
+            set.Insert(L"Offset", offset);
+            auto size = c.CreateVector2KeyFrameAnimation();
+            size.Target(L"Size");
+            size.InsertExpressionKeyFrame(1.0f, L"this.FinalValue", ease);
+            size.Duration(std::chrono::milliseconds(240));
+            set.Insert(L"Size", size);
+            v.ImplicitAnimations(set);
+            dock->eased = true;
+        }
         // Hook this row's icons up to its zoom.
         for (auto& b : g_buttons) {
             auto btn = lock(b.button);
@@ -1309,7 +1341,8 @@ struct Tap : implements<Tap, IObjectWithSite, IVisualTreeServiceCallback2> {
                 }
             }
             if (type.starts_with(L"Taskbar.") || type.starts_with(L"SystemTray.") || type.starts_with(L"SearchUx.") ||
-                type == L"Windows.UI.Xaml.Shapes.Rectangle") {
+                type == L"Windows.UI.Xaml.Shapes.Rectangle" || type == L"Windows.UI.Xaml.Controls.Image" ||
+                type == L"Microsoft.UI.Xaml.Controls.AnimatedVisualPlayer") {
                 queue_refresh();
             }
         }
