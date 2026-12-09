@@ -376,6 +376,7 @@ pub fn system_open(app: tauri::AppHandle, page: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let uri = match page.as_str() {
         "networks" => "ms-availablenetworks:",
+        "wifisettings" => "ms-settings:network-wifi",
         "bluetooth" => "ms-settings:bluetooth",
         "nightlight" => "ms-settings:nightlight",
         "focus" => "ms-settings:focus",
