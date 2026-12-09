@@ -90,7 +90,8 @@ constexpr unsigned STYLE = 1, ZOOM = 2;
 
 // Layout inside the 48 px taskbar (outer radius = inner + inset + border).
 constexpr double DOCK_MARGIN = 2;      // gap above and below the pill
-constexpr double DOCK_PAD = 6;         // pill padding left/right of the first/last button
+constexpr double DOCK_PAD = 6;
+constexpr double BAR_EDGE = 8;         // "tray inside the dock": gap between the long bar and the screen sides         // pill padding left/right of the first/last button
 constexpr double HOVER_RADIUS = 12;    // the buttons' own hover highlight
 constexpr double DOT = 5;              // running-app dot
 constexpr double TRAY_ZONE = 56;       // bottom-right corner that brings the tray in
@@ -113,6 +114,7 @@ struct Theme {
     bool dots = true;           // dots under running apps
     bool search = true;         // search box -> search icon
     bool tray = true;           // tray + clock on hover (else hidden)
+    bool trayDock = false;      // instead: one long bar with the tray and clock inside, at the right
     bool bounce = true;         // bounce when an app opens
 };
 
@@ -135,6 +137,7 @@ static Theme parse_theme(std::wstring_view s) {
         else if (key == L"dots") t.dots = on;
         else if (key == L"search") t.search = on;
         else if (key == L"tray") t.tray = on;
+        else if (key == L"traydock") t.trayDock = on;
         else if (key == L"bounce") t.bounce = on;
     }
     return t;
@@ -381,6 +384,16 @@ static void place_pill(Dock& d) {
     }
     double w = hi > lo ? hi - lo + DOCK_PAD * 2 : 0;
     g_nLayout++;
+    if (g_theme.tray && g_theme.trayDock) {
+        // One long bar across the screen, the tray and clock at its right end.
+        if (d.pill.HorizontalAlignment() != HorizontalAlignment::Stretch) {
+            d.pill.HorizontalAlignment(HorizontalAlignment::Stretch);
+            d.pill.ClearValue(FrameworkElement::WidthProperty());
+            d.pill.Margin({BAR_EDGE, DOCK_MARGIN, BAR_EDGE, DOCK_MARGIN});
+            g_nPill++;
+        }
+        return;
+    }
     // Only touch it when it moved: setting it triggers another layout pass.
     if (std::fabs(d.pill.Width() - w) > 0.5 || std::fabs(d.pill.Margin().Left - (lo - DOCK_PAD)) > 0.5) {
         d.pill.Width(w);
@@ -601,6 +614,12 @@ static void setup_tray(FrameworkElement const& frame, Panel const& host) {
     if (!g_theme.tray) {
         if (t) remove_tray(*t);
         set_local(frame, UIElement::VisibilityProperty(), box_value(Visibility::Collapsed));
+        return;
+    }
+    if (g_theme.trayDock) {
+        // Always there, on the long bar itself (no own pill, no corner zone).
+        if (t) remove_tray(*t);
+        set_local(frame, FrameworkElement::MarginProperty(), box_value(ThicknessHelper::FromLengths(0, DOCK_MARGIN, BAR_EDGE + 6, DOCK_MARGIN)));
         return;
     }
     // Its row of icons becomes a pill.
@@ -1006,8 +1025,8 @@ static void dump() {
         fwprintf(f, L"zoom: %d of %zu icons attached, amount %.2f, x %.0f, inside %d\n", zoomed, g_buttons.size(), amount, x,
                  g_docks.empty() ? -1 : int(g_docks[0].inside));
     }
-    fwprintf(f, L"theme: glass=%d tint=%06x alpha=%.2f radius=%.0f icon=%.0f dots=%d search=%d tray=%d bounce=%d\n", g_theme.glass,
-             g_theme.tint, g_theme.alpha, g_theme.radius, g_theme.icon, g_theme.dots, g_theme.search, g_theme.tray, g_theme.bounce);
+    fwprintf(f, L"theme: glass=%d tint=%06x alpha=%.2f radius=%.0f icon=%.0f dots=%d search=%d tray=%d traydock=%d bounce=%d\n", g_theme.glass,
+             g_theme.tint, g_theme.alpha, g_theme.radius, g_theme.icon, g_theme.dots, g_theme.search, g_theme.tray, g_theme.trayDock, g_theme.bounce);
     fflush(f);
     for (auto& wf : g_frames) try {
         auto frame = lock(wf);

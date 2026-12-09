@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { format, PRESETS, remainingOf, type Timer } from "./timer";
 import type { Media } from "./useLive";
+import { useArtColor } from "./useArtColor";
 import { Cup, Next, Pause, Play, Prev, Reset } from "./icons";
 
 export default function Home({
@@ -26,6 +27,7 @@ export default function Home({
 const control = (action: "toggle" | "next" | "prev") => () => invoke("media_control", { action });
 
 function MediaCard({ media }: { media: Media | null }) {
+  const tint = useArtColor(media?.art);
   if (!media) {
     return (
       <section className="card media idle" aria-label="Now playing">
@@ -34,7 +36,11 @@ function MediaCard({ media }: { media: Media | null }) {
     );
   }
   return (
-    <section className="card media" aria-label="Now playing">
+    <section
+      className={`card media${tint ? " tinted" : ""}`}
+      aria-label="Now playing"
+      style={tint ? { ["--art" as string]: tint } : undefined}
+    >
       {media.art ? <img className="art" src={media.art} alt="" draggable={false} /> : <span className="art" />}
       <div className="media-text">
         <span className="media-title">{media.title}</span>
