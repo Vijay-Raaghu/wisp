@@ -252,6 +252,18 @@ User report: after quitting Wisp the taskbar was broken (huge icons, "Search" ov
 
 **Idle with dock v3:** Wisp 0.02 % CPU, 199 MB. Explorer's own background use was higher during this test (~600 ms per 40 s with the style off), and dock on / glass on / zoom on made no measurable difference; add-on counters unchanged over idle minutes.
 
+### Notch panels, music, tray in the dock (2026-12-09)
+User shared a NotchPixel reel (ideas only, nothing copied) and picked: controls panel, widgets panel, music with album art, tray inside the dock, and everything that the dock hides (tray, Wi-Fi, Bluetooth, brightness, sound) reachable from the notch.
+- [x] Controls tab (`controls.rs`, `ControlsTab.tsx`): Wi-Fi (network name), Bluetooth, mic mute (Core Audio capture endpoint), power mode (powrprof overlay: efficiency / balanced / performance), brightness (WMI) and volume sliders, "Tray icons" (the add-on slides the real tray out for 4 s, WM_TAP_SHOW_TRAY) and "Night light, Focus..." (opens Windows quick settings: there's no public API to switch those two). Read when the tab opens, written when touched.
+- [x] Widgets tab (`widgets.rs`, `WidgetsTab.tsx`): date, week strip, ISO week; CPU / RAM / network graphs from GetSystemTimes, GlobalMemoryStatusEx and GetIfTable2 (hardware adapters only), sampled once a second only while the tab is open; weather from Open-Meteo only after the user types a city (only the city name is sent; refreshed at most every 30 min).
+- [x] Music: an equalizer (3 bars, CSS transform, only while playing, still under reduced motion) next to the album art in the collapsed pill; the Home media card is tinted with the cover's colour (averaged once per song from a 24x24 canvas).
+- [x] Tray inside the dock: Settings -> Tray and clock: slide in at the corner / inside the dock (one long glass bar, 8 px from the screen sides, tray at its right end) / hidden.
+- [x] Open notch widened to 500 px so the 7 tabs fit (17 px tabs, 14 px icons).
+- [x] Add-on updates: Explorer can refuse a second visual-tree watcher (E_UNEXPECTED, seen in a 10-hour-old Explorer after many loads). A new copy now watches alongside the old one when allowed (old hands over on the first element), otherwise asks it to step down and retries for 5 s; Wisp waits for the new version to answer and otherwise shows "Restart Explorer to update the dock" in the notch.
+- Checked on screen: controls tab with real values (power mode cycled and confirmed with PowerGetEffectiveOverlayScheme, mic muted/unmuted; Wi-Fi/Bluetooth not toggled to keep the connection), widgets tab, Open-Meteo responses, Tray icons button, tray-in-dock via the Settings dropdown, handover from one build to the next in a fresh Explorer. Not checked on screen: the album-art tint and equalizer (nothing was playing).
+
+**Idle:** Wisp 0.02 % CPU, 200 MB; Explorer 0.07 %.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

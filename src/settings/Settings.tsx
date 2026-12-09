@@ -46,6 +46,7 @@ interface DockTheme {
   dots: boolean;
   search: boolean;
   tray: boolean;
+  trayDock: boolean;
   bounce: boolean;
 }
 interface DockOptions {
@@ -460,10 +461,18 @@ export default function Settings() {
               <input type="checkbox" checked={dock.theme.search} onChange={(e) => setTheme({ search: e.target.checked })} />
               Search box as an icon (Windows' own "Search icon only" setting while the dock is on; yours comes back when it's off)
             </label>
-            <label className="st-check">
-              <input type="checkbox" checked={dock.theme.tray} onChange={(e) => setTheme({ tray: e.target.checked })} />
-              Tray and clock slide in at the bottom-right corner (off: always hidden)
-            </label>
+            <div className="st-field">
+              <label htmlFor="dock-tray">Tray and clock</label>
+              <select
+                id="dock-tray"
+                value={!dock.theme.tray ? "hidden" : dock.theme.trayDock ? "dock" : "corner"}
+                onChange={(e) => setTheme({ tray: e.target.value !== "hidden", trayDock: e.target.value === "dock" })}
+              >
+                <option value="corner">Slide in at the bottom-right corner</option>
+                <option value="dock">Inside the dock (one long bar)</option>
+                <option value="hidden">Hidden (Win+A / Win+N still work)</option>
+              </select>
+            </div>
           </fieldset>
           <p className="st-muted small">
             This changes the real taskbar from inside Explorer, so pins, previews, jump lists and Start all work as usual. Win+A opens quick

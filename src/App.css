@@ -1053,3 +1053,44 @@ ul {
   vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
 }
+
+/* ---------- music: album-art tint and the pill's equalizer ---------- */
+/* The cover's colour fades into the card, darkened so white text stays readable. */
+.media.tinted {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--art) 55%, #000) 0%, color-mix(in srgb, var(--art) 22%, var(--card)) 60%, var(--card) 100%);
+}
+.pill-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+.pill-eq i {
+  width: 2.5px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--fg);
+  transform-origin: bottom;
+  transform: scaleY(0.45);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pill-eq i {
+    animation: eq 900ms linear infinite alternate;
+  }
+  .pill-eq i:nth-child(2) {
+    animation-duration: 650ms;
+    animation-delay: -300ms;
+  }
+  .pill-eq i:nth-child(3) {
+    animation-duration: 780ms;
+    animation-delay: -150ms;
+  }
+}
+@keyframes eq {
+  from {
+    transform: scaleY(0.25);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}

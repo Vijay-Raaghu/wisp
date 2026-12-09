@@ -74,6 +74,8 @@ pub struct Theme {
     pub dots: bool,
     pub search: bool,
     pub tray: bool,
+    /// Tray and clock inside one long bar instead of sliding in at the corner.
+    pub tray_dock: bool,
     pub bounce: bool,
 }
 
@@ -89,6 +91,7 @@ impl Default for Theme {
             dots: true,
             search: true,
             tray: true,
+            tray_dock: false,
             bounce: true,
         }
     }
@@ -100,7 +103,7 @@ impl Theme {
         let hex: String = self.tint.trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect();
         let b = |v: bool| if v { 1 } else { 0 };
         format!(
-            "glass={};tint={};alpha={:.2};radius={:.0};icon={:.0};dots={};search={};tray={};bounce={}",
+            "glass={};tint={};alpha={:.2};radius={:.0};icon={:.0};dots={};search={};tray={};traydock={};bounce={}",
             b(self.glass),
             if hex.len() == 6 { hex.as_str() } else { "1c1c1e" },
             self.alpha.clamp(0.0, 1.0),
@@ -109,6 +112,7 @@ impl Theme {
             b(self.dots),
             b(self.search),
             b(self.tray),
+            b(self.tray_dock),
             b(self.bounce)
         )
     }

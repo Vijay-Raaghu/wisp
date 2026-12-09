@@ -315,6 +315,13 @@ function Status({
       <span className="pill-clock">{time}</span>
       <span className="status-left">
         {media?.playing && media.art && <img className="pill-art" src={media.art} alt="" draggable={false} />}
+        {media?.playing && (
+          <span className="pill-eq" aria-label={`Playing ${media.title}`}>
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
         {coffee && (
           <span className="coffee-dot" aria-label="Coffee on">
             <Cup size={14} />
