@@ -30,12 +30,18 @@ pub struct Media {
     can_prev: bool,
     can_next: bool,
     art: Option<String>,
+    /// Track length and where it was at `at_ms` (Unix ms), when the app reports them;
+    /// the notch moves the progress bar on from there while playing.
+    duration_ms: Option<u64>,
+    position_ms: Option<u64>,
+    at_ms: u64,
+    can_seek: bool,
 }
 
 #[derive(Default)]
 struct State {
     manager: Option<Manager>,
-    session: Option<(Session, i64, i64)>,
+    session: Option<(Session, i64, i64, i64)>,
     last: Option<Media>,
 }
 
@@ -65,9 +71,10 @@ pub fn init(app: &AppHandle) {
 /// Follow whichever app Windows considers the current media session.
 fn rebind() {
     let mut st = state().lock().unwrap();
-    if let Some((s, a, b)) = st.session.take() {
+    if let Some((s, a, b, c)) = st.session.take() {
         let _ = s.RemoveMediaPropertiesChanged(a);
         let _ = s.RemovePlaybackInfoChanged(b);
+        let _ = s.RemoveTimelinePropertiesChanged(c);
     }
     if let Some(s) = st.manager.as_ref().and_then(|m| m.GetCurrentSession().ok()) {
         let a = s
@@ -82,7 +89,14 @@ fn rebind() {
                 Ok(())
             }))
             .unwrap_or_default();
-        st.session = Some((s, a, b));
+        // Apps report the position when it jumps (seek, new track) and now and then.
+        let c = s
+            .TimelinePropertiesChanged(&TypedEventHandler::new(|_, _| {
+                refresh(false);
+                Ok(())
+            }))
+            .unwrap_or_default();
+        st.session = Some((s, a, b, c));
     }
     drop(st);
     refresh(true);
@@ -124,7 +138,26 @@ fn build(s: &Session, with_art: bool, prev: Option<&Media>) -> Option<Media> {
     } else {
         prev.and_then(|p| p.art.clone())
     };
-    Some(Media { title, artist, app, playing, can_prev, can_next, art })
+    let can_seek = controls.as_ref().and_then(|c| c.IsPlaybackPositionEnabled().ok()).unwrap_or(false);
+    let (duration_ms, position_ms, at_ms) = timeline(s);
+    Some(Media { title, artist, app, playing, can_prev, can_next, art, duration_ms, position_ms, at_ms, can_seek })
+}
+
+/// TimeSpan / DateTime ticks are 100 ns.
+fn timeline(s: &Session) -> (Option<u64>, Option<u64>, u64) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let Ok(t) = s.GetTimelineProperties() else { return (None, None, now) };
+    let ms = |ticks: i64| (ticks.max(0) / 10_000) as u64;
+    let start = t.StartTime().map(|d| d.Duration).unwrap_or(0);
+    let end = t.EndTime().map(|d| d.Duration).unwrap_or(0);
+    let pos = t.Position().map(|d| d.Duration).unwrap_or(0);
+    if end <= start {
+        return (None, None, now); // live streams and apps that don't say
+    }
+    // When the app last reported it (DateTime ticks since 1601).
+    const EPOCH_1601_TO_1970_MS: i64 = 11_644_473_600_000;
+    let at = t.LastUpdatedTime().map(|d| d.UniversalTime / 10_000 - EPOCH_1601_TO_1970_MS).unwrap_or(now as i64);
+    (Some(ms(end - start)), Some(ms(pos - start)), at.max(0) as u64)
 }
 
 fn read_art(props: &Props) -> Option<String> {
@@ -150,6 +183,17 @@ pub fn media_get() -> Option<Media> {
 /// True when some app (browser, Spotify...) has a media session.
 pub fn has_session() -> bool {
     state().lock().unwrap().session.is_some()
+}
+
+/// Jump to a point in the track (the notch's progress bar).
+#[tauri::command]
+pub fn media_seek(position_ms: u64) {
+    let session = state().lock().unwrap().session.as_ref().map(|x| x.0.clone());
+    let Some(s) = session else { return };
+    std::thread::spawn(move || {
+        let start = s.GetTimelineProperties().and_then(|t| t.StartTime()).map(|d| d.Duration).unwrap_or(0);
+        let _ = s.TryChangePlaybackPositionAsync(start + position_ms as i64 * 10_000).and_then(|o| o.join());
+    });
 }
 
 /// Off the main thread: the WinRT calls wait for their result.

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 /** Logical sizes of the visible shape. COLLAPSED must match PILL_W/PILL_H in notch.rs. */
-export const COLLAPSED = { w: 240, h: 32 };
+export const COLLAPSED = { w: 256, h: 32 }; // 240 px pill + the 8 px shoulders
 export const EXPANDED = { w: 500, h: 280 };
 
 /** Limit the window's clickable/drawn area to the visible shape. */

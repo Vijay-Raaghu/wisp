@@ -114,14 +114,18 @@ export const FileIcon = ({ size }: P) => (
 );
 
 /** Battery outline with a fill for the level; a bolt overlays it while charging. */
-export const BatteryIcon = ({ level, charging }: { level: number; charging: boolean }) => (
-  <svg width="22" height="12" viewBox="0 0 22 12" aria-hidden>
-    <rect x="0.75" y="0.75" width="17" height="10.5" rx="3" fill="none" stroke="currentColor" strokeWidth="1.3" />
-    <rect className="lvl" x="2.5" y="2.5" width={Math.max(1.5, (Math.min(100, level) / 100) * 13.5)} height="7" rx="1.5" />
-    <rect x="18.8" y="4" width="1.8" height="4" rx="0.9" fill="currentColor" />
-    {charging && <path d="M10.2 1.6 6.6 6.5h2.6L8.1 10.4l3.6-4.9H9.1z" fill="#000" stroke="#000" strokeWidth="0.6" strokeLinejoin="round" />}
-  </svg>
-);
+/** Battery with its level filled in: green while charging, red at 20% or less. Same look everywhere. */
+export const BatteryIcon = ({ level, charging }: { level: number; charging: boolean }) => {
+  const fill = charging ? "#5ad08a" : level <= 20 ? "#ff6b5a" : "currentColor";
+  return (
+    <svg width="22" height="12" viewBox="0 0 22 12" aria-hidden>
+      <rect x="0.75" y="0.75" width="17" height="10.5" rx="3" fill="none" stroke="currentColor" strokeOpacity="0.55" strokeWidth="1.3" />
+      <rect x="2.5" y="2.5" width={Math.max(1.5, (Math.min(100, level) / 100) * 13.5)} height="7" rx="1.5" fill={fill} />
+      <rect x="18.8" y="4" width="1.8" height="4" rx="0.9" fill="currentColor" fillOpacity="0.55" />
+      {charging && <path d="M10.2 1.6 6.6 6.5h2.6L8.1 10.4l3.6-4.9H9.1z" fill="#000" stroke="#000" strokeWidth="0.6" strokeLinejoin="round" />}
+    </svg>
+  );
+};
 
 // ---------- controls panel ----------
 export const Wifi = ({ size }: P) => (

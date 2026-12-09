@@ -10,6 +10,11 @@ export interface Media {
   canPrev: boolean;
   canNext: boolean;
   art: string | null;
+  /** Track length and the position it was at `atMs` (Unix ms), if the app reports them. */
+  durationMs: number | null;
+  positionMs: number | null;
+  atMs: number;
+  canSeek: boolean;
 }
 
 export interface ShelfItem {

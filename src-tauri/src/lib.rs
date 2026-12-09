@@ -107,6 +107,7 @@ pub fn run() {
             notes::notes_open_folder,
             media::media_get,
             media::media_control,
+            media::media_seek,
             shelf::shelf_list,
             shelf::shelf_add,
             shelf::shelf_remove,
