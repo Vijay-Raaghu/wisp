@@ -24,7 +24,12 @@ body,
 }
 
 /* The shape is always drawn at full size; clip-path reveals the pill or panel.
-   clip-path skips layout, and the window region (Rust) keeps the rest click-through. */
+   clip-path skips layout, and the window region (Rust) keeps the rest click-through.
+   MacBook-style silhouette (curve maths from Muelle, MIT, see NOTICE.md):
+   small curved shoulders where it meets the screen edge and smooth bottom
+   corners. Both paths use the same commands, so the browser morphs one into
+   the other. Closed: 240 px body, 8 px shoulders, 12 px corners. Open: the
+   full 500 x 280 window, 12 px shoulders, 24 px corners. */
 .notch {
   position: absolute;
   top: 0;
@@ -34,23 +39,27 @@ body,
   margin-left: -250px;
   background: #000;
   color: var(--fg);
-  clip-path: inset(0 130px 248px 130px round 0 0 16px 16px);
-  transition: clip-path 250ms var(--ease);
+  clip-path: path("M122 0 L378 0 C370 0 370 5.6 370 8 L370 20 C370 27.8 365.8 32 358 32 L142 32 C134.2 32 130 27.8 130 20 L130 8 C130 5.6 130 0 122 0 Z");
+  transition: clip-path 240ms var(--ease);
 }
 .notch.open {
-  clip-path: inset(0 0 0 0 round 0 0 22px 22px);
-  transition-duration: 400ms;
+  clip-path: path("M0 0 L500 0 C488 0 488 8.4 488 12 L488 256 C488 271.6 479.6 280 464 280 L36 280 C20.4 280 12 271.6 12 256 L12 12 C12 8.4 12 0 0 0 Z");
+  /* Muelle's opening curve: a hint of spring as it blooms open. */
+  transition: clip-path 380ms cubic-bezier(0.18, 0.95, 0.28, 1.04);
 }
 
-/* Top strip: tabs | status | spare. Only the 240px status column sits inside
-   the collapsed pill, so the tabs are clipped away when collapsed. */
+/* Top strip. Closed: the clock / status / battery in the 240 px pill.
+   Open: those fade up and away and the labelled tabs take the whole width. */
 .strip {
-  height: 32px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 240px minmax(0, 1fr);
-  align-items: center;
+  position: relative;
+  height: 34px;
 }
 .status {
+  position: absolute;
+  top: 0;
+  left: 130px;
+  width: 240px;
+  transition: opacity 160ms ease-out, translate 160ms ease-out;
   height: 32px;
   padding: 0 14px;
   box-sizing: border-box;
@@ -78,28 +87,51 @@ body,
   color: var(--muted);
   font-weight: 600;
 }
-.pill-battery .lvl {
-  fill: var(--fg);
-}
-.pill-battery.charging .lvl {
-  fill: #5ad08a;
-}
-.pill-battery.low .lvl {
-  fill: #ff6b5a;
-}
 .tabs {
+  position: absolute;
+  inset: 4px 14px 0;
   display: flex;
+  justify-content: space-between;
   gap: 0;
-  padding-left: 6px; /* 6 + 7 x 17px tabs fits the 130px beside the pill */
-  padding-top: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease-out, translate 160ms ease-out;
+}
+.open .status {
+  opacity: 0;
+  pointer-events: none;
+}
+.open .tabs {
+  opacity: 1;
+  transition: opacity 200ms ease-out 90ms, translate 260ms var(--ease) 90ms;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .open .status {
+    translate: 0 -6px;
+  }
+  .tabs {
+    translate: 0 -6px;
+  }
+  .open .tabs {
+    translate: 0 0;
+  }
 }
 .tab-btn {
-  width: 17px;
-  height: 24px;
-  display: grid;
-  place-items: center;
+  flex: 1 1 auto;
+  height: 26px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   background: transparent;
   color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.tab-btn:hover:not(:disabled) {
+  color: var(--fg);
+  background: #ffffff10;
 }
 .tab-btn.on {
   color: var(--fg);
@@ -133,8 +165,8 @@ body,
 
 /* Expanded body */
 .body {
-  padding: 4px 12px 12px;
-  height: 248px;
+  padding: 2px 14px 12px;
+  height: 246px;
   box-sizing: border-box;
   opacity: 0;
   transition: opacity 120ms ease-out;
@@ -267,7 +299,7 @@ button:focus-visible {
 .home {
   display: grid;
   grid-template-columns: 1fr 120px;
-  grid-template-rows: 64px 1fr;
+  grid-template-rows: 92px 1fr;
   gap: 8px;
   height: 100%;
 }
@@ -1272,4 +1304,69 @@ ul {
 .sys-foot-btn,
 .ctl-mute {
   background: transparent;
+}
+
+/* ---------- music player (Home) and the pill's track ---------- */
+.media .art {
+  width: 68px;
+  height: 68px;
+  border-radius: 10px;
+}
+.media-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.media-progress {
+  display: grid;
+  grid-template-columns: 38px 1fr 42px;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.media-progress span:last-child {
+  text-align: right;
+}
+/* A thin bar that fills as the song plays; the thumb shows on hover. */
+.media-progress input {
+  appearance: none;
+  height: 14px;
+  margin: 0;
+  background: transparent;
+  min-width: 0;
+}
+.media-progress input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--fg) var(--p), #ffffff30 var(--p));
+}
+.media-progress input::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--fg);
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.media-progress input:hover::-webkit-slider-thumb,
+.media-progress input:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+.icon-btn.primary.big {
+  width: 38px;
+  height: 38px;
+}
+.pill-track {
+  min-width: 0;
+  max-width: 112px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
 }

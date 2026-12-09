@@ -41,14 +41,14 @@ function usePower() {
 }
 
 type Tab = "home" | "controls" | "widgets" | "clipboard" | "notes" | "shelf" | "tools";
-const TABS: { id: Tab; label: string; Icon: typeof HomeIcon }[] = [
-  { id: "home", label: "Home", Icon: HomeIcon },
-  { id: "controls", label: "System: tray, Wi-Fi, Bluetooth, sound", Icon: Sliders },
-  { id: "widgets", label: "Widgets", Icon: Grid },
-  { id: "clipboard", label: "Clipboard", Icon: Clip },
-  { id: "notes", label: "Notes", Icon: Note },
-  { id: "shelf", label: "Shelf", Icon: Tray },
-  { id: "tools", label: "Color picker and snip", Icon: Pipette },
+const TABS: { id: Tab; name: string; label: string; Icon: typeof HomeIcon }[] = [
+  { id: "home", name: "Home", label: "Home: music, timer, coffee", Icon: HomeIcon },
+  { id: "controls", name: "System", label: "System: tray, Wi-Fi, Bluetooth, sound", Icon: Sliders },
+  { id: "widgets", name: "Widgets", label: "Widgets: date, weather, system monitor", Icon: Grid },
+  { id: "clipboard", name: "Clipboard", label: "Clipboard history", Icon: Clip },
+  { id: "notes", name: "Notes", label: "Notes", Icon: Note },
+  { id: "shelf", name: "Shelf", label: "Shelf: files to drag elsewhere", Icon: Tray },
+  { id: "tools", name: "Tools", label: "Color picker and snip", Icon: Pipette },
 ];
 
 const MAX_COLORS = 12;
@@ -244,7 +244,7 @@ export default function App() {
     >
       <div className="strip">
         <nav className="tabs" aria-label="Notch sections" inert={!open}>
-          {TABS.map(({ id, label, Icon }) => (
+          {TABS.map(({ id, name, label, Icon }) => (
             <button
               key={id}
               className={`tab-btn${tab === id ? " on" : ""}`}
@@ -254,6 +254,7 @@ export default function App() {
               onClick={() => setTab(id)}
             >
               <Icon size={14} />
+              <span>{name}</span>
             </button>
           ))}
         </nav>
@@ -270,7 +271,7 @@ export default function App() {
         <span />
       </div>
       <div className="body" aria-hidden={!open} inert={!open}>
-        {tab === "home" && <Home timer={timer} coffee={coffee} toggleCoffee={toggleCoffee} media={media} />}
+        {tab === "home" && <Home timer={timer} coffee={coffee} toggleCoffee={toggleCoffee} media={media} active={open} />}
         {tab === "controls" && <ControlsTab active={open} power={power} />}
         {tab === "widgets" && <WidgetsTab active={open} />}
         {tab === "clipboard" && <ClipboardTab active={open} />}
@@ -309,19 +310,15 @@ function Status({
   if (toast) right = toast;
   if (voice) right = voice;
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
-  const showBattery = power?.hasBattery && !toast && !voice; // a toast borrows the battery's spot for a moment
+  // Music playing and nothing else to say: the pill shows the track instead of the battery.
+  const music = !!media?.playing && !right;
+  const showBattery = power?.hasBattery && !toast && !voice && !music; // a toast borrows the battery's spot for a moment
   return (
     <div className="status">
       <span className="pill-clock">{time}</span>
       <span className="status-left">
         {media?.playing && media.art && <img className="pill-art" src={media.art} alt="" draggable={false} />}
-        {media?.playing && (
-          <span className="pill-eq" aria-label={`Playing ${media.title}`}>
-            <i />
-            <i />
-            <i />
-          </span>
-        )}
+        {music && <span className="pill-track">{media!.title}</span>}
         {coffee && (
           <span className="coffee-dot" aria-label="Coffee on">
             <Cup size={14} />
@@ -343,6 +340,13 @@ function Status({
           )}
           {right && <span className="strip-text">{right}</span>}
         </span>
+        {media?.playing && (
+          <span className="pill-eq" aria-label={`Playing ${media.title}`}>
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
         {showBattery && (
           <span
             className={`pill-battery${power.charging ? " charging" : power.battery <= 20 ? " low" : ""}`}
