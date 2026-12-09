@@ -15,6 +15,7 @@ mod tools;
 mod tray;
 mod voice;
 mod widgets;
+mod wifi;
 mod wallpaper;
 mod watcher;
 
@@ -77,6 +78,10 @@ pub fn run() {
             power::set_coffee,
             power::power_status,
             widgets::widgets_stats,
+            wifi::wifi_networks,
+            wifi::wifi_connect,
+            wifi::wifi_disconnect,
+            wifi::bt_devices,
             controls::controls_state,
             controls::controls_set_radio,
             controls::controls_set_brightness,
