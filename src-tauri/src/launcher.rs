@@ -464,8 +464,13 @@ unsafe fn bitmap_to_png(bmp: HBITMAP) -> Option<String> {
     }
 }
 
+/// `big:<key>` asks for a sharper icon (the Wisp dock magnifies them).
 unsafe fn icon_for(key: &str) -> Option<String> {
     unsafe {
+        let (key, px) = match key.strip_prefix("big:") {
+            Some(k) => (k, ICON_PX * 2),
+            None => (key, ICON_PX),
+        };
         let parsing = if let Some(id) = key.strip_prefix("app:") {
             format!("shell:AppsFolder\\{id}")
         } else {
@@ -473,7 +478,7 @@ unsafe fn icon_for(key: &str) -> Option<String> {
         };
         let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(parsing), None).ok()?;
         let bmp = item
-            .GetImage(SIZE { cx: ICON_PX, cy: ICON_PX }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+            .GetImage(SIZE { cx: px, cy: px }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
             .ok()?;
         let out = bitmap_to_png(bmp);
         let _ = DeleteObject(bmp.into());

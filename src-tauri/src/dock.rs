@@ -56,14 +56,17 @@ const TIMEOUT_MS: u32 = 3000;
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
+    /// Restyled Windows taskbar.
     pub enabled: bool,
+    /// Wisp's own dock instead of the taskbar (wdock.rs). Wins over `enabled`.
+    pub own: bool,
     pub zoom: bool,
     pub theme: Theme,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { enabled: false, zoom: true, theme: Theme::default() }
+        Self { enabled: false, own: false, zoom: true, theme: Theme::default() }
     }
 }
 
@@ -141,7 +144,7 @@ pub fn options() -> Options {
 }
 
 fn flags(o: &Options) -> usize {
-    if o.enabled { 1 | if o.zoom { 2 } else { 0 } } else { 0 }
+    if o.enabled && !o.own { 1 | if o.zoom { 2 } else { 0 } } else { 0 }
 }
 
 /// FNV-1a of the embedded DLL: names the file and tells versions apart.
@@ -235,7 +238,9 @@ pub fn apply() -> Result<(), String> {
         // (if wanted) takes over below.
         send(h, WM_TAP_SET, 0);
     }
-    if f == 0 {
+    // With the Wisp dock the add-on still goes in, unstyled: it relays tray
+    // icons to the notch while the taskbar is hidden.
+    if f == 0 && !o.own {
         return Ok(());
     }
     inject(f, &o.theme)?;
@@ -312,7 +317,8 @@ fn restore_search_setting() {
 
 /// Explorer restarted: its new taskbar has no add-on yet.
 pub fn on_taskbar_created() {
-    if options().enabled {
+    let o = options();
+    if o.enabled || o.own {
         std::thread::spawn(|| {
             // Give the new taskbar a moment to build its XAML.
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -353,37 +359,6 @@ fn restart_explorer() -> Result<(), String> {
     Ok(())
 }
 
-// ---------- old island bar ----------
-
-/// Earlier versions hid the taskbar (auto-hide + hidden windows) while Wisp's
-/// own bar stood in for it. If that state was left behind, undo it.
-pub fn undo_old_hide() {
-    use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNA,
-    };
-    let s = settings::load();
-    let Some(saved) = s.get("taskbarRestore").and_then(|v| v.get("autohide")).and_then(|v| v.as_bool()) else {
-        return;
-    };
-    unsafe {
-        for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
-            let mut prev: Option<HWND> = None;
-            while let Ok(h) = FindWindowExW(None, prev, class, PCWSTR::null()) {
-                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                let _ = ShowWindow(h, SW_SHOWNA);
-                prev = Some(h);
-            }
-        }
-        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
-            let mut abd = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: tray, ..Default::default() };
-            abd.lParam = LPARAM(if saved { ABS_AUTOHIDE as isize } else { 0 });
-            SHAppBarMessage(ABM_SETSTATE, &mut abd);
-        }
-    }
-    settings::set("taskbarRestore", serde_json::Value::Null);
-}
-
 // ---------- commands ----------
 
 #[derive(Serialize)]
@@ -400,8 +375,10 @@ pub async fn dock_options() -> DockState {
 }
 
 #[tauri::command]
-pub async fn dock_set_options(options: Options) -> Result<(), String> {
+pub async fn dock_set_options(app: tauri::AppHandle, options: Options) -> Result<(), String> {
     settings::set(KEY, serde_json::to_value(options).map_err(|e| e.to_string())?);
+    crate::wdock::apply(&app)?;
+    crate::wdock::retint();
     apply()
 }
 

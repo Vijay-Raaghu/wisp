@@ -1,0 +1,269 @@
+/* Wisp dock. The window is transparent and click-through outside the pill,
+   its label and menu (window region, set from Rust). Real glass comes from a
+   native acrylic window right behind .dk-bg; this page only adds the tint,
+   the edge highlight and the icons. */
+
+.dk-root {
+  position: fixed;
+  inset: 0;
+  --fg: #f5f5f7;
+  --menu: rgba(36, 36, 40, 0.97);
+  --menu-hover: rgba(255, 255, 255, 0.1);
+  --edge: rgba(255, 255, 255, 0.18);
+  --dot: rgba(255, 255, 255, 0.85);
+}
+.dk-root.light {
+  --fg: #1d1d1f;
+  --menu: rgba(246, 246, 248, 0.98);
+  --menu-hover: rgba(0, 0, 0, 0.07);
+  --edge: rgba(255, 255, 255, 0.5);
+  --dot: rgba(0, 0, 0, 0.7);
+}
+
+/* No button backgrounds from the shared App.css here. */
+.dk-root button,
+.dk-root button:hover:not(:disabled) {
+  background: none;
+}
+
+.dk-pill {
+  position: absolute;
+  left: 50%;
+  bottom: var(--bottom);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  padding: 0 var(--pad);
+}
+
+/* The pill itself: stays one height while icons grow up out of it. */
+.dk-bg {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: calc(var(--base) + var(--pad) * 2);
+  border-radius: var(--radius);
+  background: var(--tint);
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  border: 1px solid transparent; /* forced colors still get an edge */
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.dk-slot {
+  display: flex;
+  align-items: flex-end;
+  position: relative;
+}
+
+.dk-item {
+  --s: var(--base);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(var(--s) + 4px);
+  height: var(--s);
+  margin-bottom: var(--pad);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  -webkit-tap-highlight-color: transparent;
+}
+.dk-item img,
+.dk-fallback,
+.dk-tile {
+  width: var(--s);
+  height: var(--s);
+  -webkit-user-drag: none;
+}
+.dk-item img {
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.28));
+}
+.dk-item:active img,
+.dk-item:active .dk-tile,
+.dk-item:active .dk-fallback {
+  filter: brightness(0.7);
+}
+.dk-item:focus-visible {
+  outline: 2px solid #5b9cff;
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+
+.dk-fallback {
+  display: grid;
+  place-items: center;
+  border-radius: 22%;
+  background: linear-gradient(180deg, #6c6c74, #45454c);
+  color: #fff;
+  font-size: calc(var(--s) * 0.45);
+  font-weight: 600;
+}
+
+/* Start: a tile like the app icons around it. */
+.dk-tile {
+  display: grid;
+  place-items: center;
+  border-radius: 23%;
+  background: linear-gradient(160deg, #3f8cff 0%, #1f5fe0 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 2px 3px rgba(0, 0, 0, 0.25);
+}
+.dk-tile svg {
+  width: 58%;
+  height: 58%;
+  fill: #fff;
+}
+
+/* Running apps: a small dot under the icon (brighter for the one in front). */
+.dk-dot {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--pad) * -1 + 1px);
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--dot);
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.dk-item.running .dk-dot {
+  opacity: 0.55;
+}
+.dk-item.active .dk-dot {
+  opacity: 1;
+}
+.no-dots .dk-dot {
+  display: none;
+}
+
+.dk-sep {
+  align-self: stretch;
+  width: 1px;
+  margin: 10px 6px calc(var(--pad) + 6px);
+  background: var(--edge);
+  max-height: var(--base);
+}
+
+/* App opening: hop until its window shows up (runs once per launch). */
+@media (prefers-reduced-motion: no-preference) {
+  .dk-item.launching img,
+  .dk-item.launching .dk-fallback {
+    animation: dk-hop 0.8s cubic-bezier(0.3, 0, 0.3, 1) 3;
+  }
+}
+@keyframes dk-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(calc(var(--base) * -0.4));
+  }
+}
+
+.dk-label {
+  position: fixed;
+  transform: translate(-50%, -100%);
+  max-width: 320px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--menu);
+  color: var(--fg);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 4px 14px rgba(0, 0, 0, 0.3);
+  border: 1px solid transparent;
+  pointer-events: none;
+}
+
+.dk-menu {
+  position: fixed;
+  bottom: calc(var(--bottom) + var(--base) + var(--pad) * 2 + 10px);
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  min-width: 200px;
+  max-width: 260px;
+  max-height: 170px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--menu);
+  color: var(--fg);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.3),
+    0 10px 30px rgba(0, 0, 0, 0.35);
+  border: 1px solid transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dk-menu {
+    animation: dk-menu-in 150ms ease-out both;
+  }
+}
+@keyframes dk-menu-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px) scale(0.97);
+  }
+}
+.dk-menu-title {
+  padding: 5px 9px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  opacity: 0.6;
+}
+.dk-menu-row {
+  display: flex;
+  align-items: center;
+}
+.dk-menu-item {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px; /* 12 outer - 5 padding */
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dk-menu-x {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  opacity: 0.6;
+}
+@media (hover: hover) {
+  .dk-root .dk-menu-item:hover:not(:disabled),
+  .dk-root .dk-menu-x:hover:not(:disabled) {
+    background: var(--menu-hover);
+    opacity: 1;
+  }
+}
+.dk-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--menu-hover);
+}

@@ -321,3 +321,44 @@ kbd {
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
+
+/* Taskbar: Windows / restyled / Wisp dock */
+.st-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.st-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #121213;
+  outline: 1px solid #ffffff12;
+  outline-offset: -1px;
+  border: 0;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  transition: background-color 150ms ease-out;
+}
+.st-mode b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.st-mode span {
+  font-size: 11.5px;
+  color: var(--muted, #9a9aa2);
+  text-wrap: pretty;
+}
+@media (hover: hover) {
+  .st-mode:hover:not(:disabled) {
+    background: #1d1d20;
+  }
+}
+.st-mode.on {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

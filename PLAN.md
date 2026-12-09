@@ -275,6 +275,18 @@ User: move the whole tray bar and Windows' quick settings panel into the notch, 
 
 **Idle:** see the measurement in the commit (the System tab only reads when open; the hook only sees tray messages).
 
+### Fixes round: Mac notch, music player, Wisp dock (2026-12-09)
+User's list: bigger tabs, tray row redesign, Wi-Fi/Bluetooth lists inside the notch, zoom on every taskbar item, a real music player, one battery icon, Mac-style notch and a dock like Muelle (MIT, github.com/crafter-station/Muelle; ideas and notch curve maths, credited in NOTICE.md). Answers: own dock like Muelle, black MacBook notch, icons + short labels, pill + Home player; "keep this taskbar as an option".
+- [x] Notch: MacBook silhouette (shoulders + smooth corners, one clip-path morph), full-width labelled tabs that fade in as the clock/battery slide away.
+- [x] Music: pill shows art, title and an equalizer in place of the battery; Home player has a seek bar (SMTC timeline), big play button, art tint.
+- [x] System tab: tray row, tall brightness/volume sliders, 4x2 tiles, power-mode bar; Wi-Fi network list (scan, password, connect/disconnect via WLAN API) and Bluetooth device list open inside the notch.
+- [x] Restyled taskbar: zoom on every item (Start, Search, open apps), smooth pill resize.
+- [x] Settings -> Taskbar: **Windows** / **Restyled taskbar** / **Wisp dock**. One click switches; the theme presets apply to both docks.
+- [x] Wisp dock (`wdock.rs`, `src/dock/`): own transparent window at the bottom (click-through outside the pill via window region), Windows taskbar hidden (`taskbar.rs`: auto-hide + hidden windows, re-hidden if Explorer restarts, restored when switching off, quitting, after a crash on next start, and by `--restore-taskbar`), 74 px reserved so maximized windows stop above it. Glass = a small native window behind the pill with Windows 11's own acrylic backdrop (DWMSBT_TRANSIENTWINDOW), light/dark by theme. Mac magnification (cos² falloff, up to 1.9x, eased per frame only while the mouse is over it), name label, running dots, launch hop, Start tile (toggles Start), pins imported once from the taskbar's pinned shortcuts, right-click: windows (+close), new window, keep/remove, close all; right-click the dock: "Use the Windows taskbar". Window list from WinEvent hooks (debounced 120 ms). The taskbar add-on still loads unstyled so tray icons keep reaching the notch.
+- Checked on screen: dock shows with the taskbar hidden, zoom, labels, Start opens and a second click closes it, clicking Calculator brings it to front, tray icons in the notch with the taskbar hidden, Light/Dark glass live, all three modes switch back and forth, quitting brings the normal taskbar back, work area 1006 px (74 px kept). Not checked: right-click menus (the test tool can't right-click there), Explorer restart while the dock is on.
+
+**Idle with the Wisp dock:** Wisp 0.06 % CPU, 250 MB (9 processes, one more WebView than before); Explorer 0.10 %.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.
