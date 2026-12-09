@@ -264,6 +264,17 @@ User shared a NotchPixel reel (ideas only, nothing copied) and picked: controls 
 
 **Idle:** Wisp 0.02 % CPU, 200 MB; Explorer 0.07 %.
 
+### The Windows tray and quick settings in the notch (2026-12-09)
+User: move the whole tray bar and Windows' quick settings panel into the notch, not just its features. Windows can't move its own tray/flyout, so it's rebuilt in the notch's System tab (the old Controls tab).
+- [x] Tray icons: the add-on puts a watch-only WH_CALLWNDPROC hook on the taskbar's thread and relays every Shell_NotifyIcon WM_COPYDATA to Wisp's watcher window ('WTRY'); `tray.rs` keeps the icons (HICON -> PNG) and sends clicks straight to the app (callback message, NIN_SELECT / WM_CONTEXTMENU), so app menus open for real. On load (once per Wisp run) the add-on sends "TaskbarCreated" so apps re-add icons registered before Wisp started.
+- [x] Top row like the tray: icons, keyboard language (ENG / IN from the foreground app's layout), Wi-Fi / volume / battery, time and date.
+- [x] Quick settings like Windows: Wi-Fi and Bluetooth split tiles (toggle + arrow to the network list / Bluetooth settings, with the network and connected device names), Hotspot (tethering API), Airplane mode (all radios off, the ones that were on back on), Energy saver / Night light / Focus (no public switch: open Windows' page; Energy saver shows its real state), power mode; brightness and volume sliders; battery, mic and Settings in the footer.
+- [x] Settings -> Tray and clock -> "Only in the notch (System tab)" hides the bottom tray.
+- Add-on attach: an Explorer that has been running many hours can refuse a new watcher even after the old copy steps down (E_UNEXPECTED); the old copy is now left in place (dock keeps working) and Wisp shows "Restart Explorer to update the dock".
+- Checked on screen: tray icons in the notch, right-click on an app's icon opened its real menu (Wisp's), tiles show Wi-Fi "aaa", Bluetooth device "...A55", Performance. Not working: Explorer's own Bluetooth tray icon ignores relayed clicks (the Bluetooth tile covers it). Hotspot and Airplane mode not toggled in testing (would drop the connection).
+
+**Idle:** see the measurement in the commit (the System tab only reads when open; the hook only sees tray messages).
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

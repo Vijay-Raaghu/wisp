@@ -47,6 +47,7 @@
 #include <winrt/Windows.UI.Xaml.Shapes.h>
 
 #include <cmath>
+#include <mutex>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -84,6 +85,9 @@ constexpr UINT WM_TAP_BOUNCE = WM_APP + 6;
 constexpr UINT WM_TAP_SEARCH = WM_APP + 7;
 constexpr UINT WM_TAP_SHOW_TRAY = WM_APP + 8; // from the notch: bring the tray out for a moment
 constexpr ULONGLONG TRAY_GRACE_MS = 4000;
+constexpr UINT WM_TAP_TRAY_DATA = WM_APP + 9;    // internal: tray messages waiting to go to Wisp
+constexpr UINT WM_TAP_TRAY_RESYNC = WM_APP + 10; // from Wisp: ask apps to send their tray icons again
+constexpr ULONG_PTR COPY_TRAY = 0x57545259;      // 'WTRY': a Shell_NotifyIcon message, relayed to Wisp
 constexpr ULONG_PTR COPY_THEME = 0x5754484D; // 'WTHM'
 constexpr wchar_t WINDOW_CLASS[] = L"WispTapWindow";
 constexpr unsigned STYLE = 1, ZOOM = 2;
@@ -1067,6 +1071,11 @@ static void dump() {
 
 // ---------- message window (lives on the XAML thread) ----------
 
+static void relay_tray();
+static void tray_hook_on();
+static void tray_hook_off();
+static void tray_resync();
+
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     try {
         switch (msg) {
@@ -1109,7 +1118,15 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TAP_SEARCH:
             apply_search_mode();
             return 0;
+        case WM_TAP_TRAY_DATA:
+            relay_tray();
+            return 0;
+        case WM_TAP_TRAY_RESYNC:
+            tray_hook_on();
+            tray_resync();
+            return 1;
         case WM_TAP_RETIRE: {
+            tray_hook_off();
             g_flags = 0;
             g_retired = true;
             clear_all();
@@ -1128,6 +1145,78 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, msg, wp, lp);
 }
 
+// ---------- tray icons for the notch ----------
+//
+// Apps give the taskbar their notification-area icons with WM_COPYDATA
+// (Shell_NotifyIcon). A WH_CALLWNDPROC hook on the taskbar's thread only
+// looks at those messages (Explorer handles them as always) and the raw data
+// is relayed to Wisp's watcher window, which keeps the icons for the notch
+// and sends clicks straight to the apps.
+
+static HHOOK g_trayHook = nullptr;
+static std::mutex g_trayLock;
+static std::vector<std::vector<uint8_t>> g_trayQueue;
+
+static LRESULT CALLBACK tray_hook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) {
+        auto cwp = reinterpret_cast<CWPSTRUCT const*>(lp);
+        if (cwp->message == WM_COPYDATA && cwp->lParam) {
+            auto cds = reinterpret_cast<COPYDATASTRUCT const*>(cwp->lParam);
+            if (cds->dwData == 1 && cds->lpData && cds->cbData > 0 && cds->cbData < 8192) {
+                wchar_t cls[32] = {};
+                GetClassNameW(cwp->hwnd, cls, 32);
+                if (wcscmp(cls, L"Shell_TrayWnd") == 0) {
+                    auto p = static_cast<uint8_t const*>(cds->lpData);
+                    {
+                        std::lock_guard lock(g_trayLock);
+                        if (g_trayQueue.size() < 512) g_trayQueue.emplace_back(p, p + cds->cbData);
+                    }
+                    if (g_wnd) PostMessageW(g_wnd, WM_TAP_TRAY_DATA, 0, 0);
+                }
+            }
+        }
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+/// Pass queued tray messages on to Wisp (dropped if Wisp isn't running).
+static void relay_tray() {
+    std::vector<std::vector<uint8_t>> batch;
+    {
+        std::lock_guard lock(g_trayLock);
+        batch.swap(g_trayQueue);
+    }
+    HWND wisp = FindWindowW(L"WispWatcher", nullptr);
+    if (!wisp) return;
+    for (auto& d : batch) {
+        COPYDATASTRUCT cd{COPY_TRAY, DWORD(d.size()), d.data()};
+        DWORD_PTR r = 0;
+        SendMessageTimeoutW(wisp, WM_COPYDATA, WPARAM(g_wnd), LPARAM(&cd), SMTO_ABORTIFHUNG, 500, &r);
+    }
+}
+
+static void tray_hook_on() {
+    if (g_trayHook) return;
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    DWORD pid = 0, tid = tray ? GetWindowThreadProcessId(tray, &pid) : 0;
+    if (!tid || pid != GetCurrentProcessId()) return;
+    g_trayHook = SetWindowsHookExW(WH_CALLWNDPROC, tray_hook, reinterpret_cast<HINSTANCE>(&__ImageBase), tid);
+}
+
+static void tray_hook_off() {
+    if (g_trayHook) UnhookWindowsHookEx(g_trayHook);
+    g_trayHook = nullptr;
+    std::lock_guard lock(g_trayLock);
+    g_trayQueue.clear();
+}
+
+/// The same signal Explorer sends after a restart: apps add their icons again,
+/// so Wisp learns the ones added before it started.
+static void tray_resync() {
+    static UINT created = RegisterWindowMessageW(L"TaskbarCreated");
+    SendNotifyMessageW(HWND_BROADCAST, created, 0, 0);
+}
+
 static void ensure_window() {
     if (g_wnd || g_retired) return;
     // An older copy of this add-on in the same Explorer hands over first.
@@ -1142,6 +1231,7 @@ static void ensure_window() {
     g_wnd = CreateWindowExW(0, WINDOW_CLASS, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
     // Wisp sends the theme with WM_COPYDATA from a lower-or-equal process.
     ChangeWindowMessageFilterEx(g_wnd, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+    tray_hook_on();
 }
 
 // ---------- the TAP object ----------
@@ -1171,21 +1261,15 @@ struct Tap : implements<Tap, IObjectWithSite, IVisualTreeServiceCallback2> {
             g_tree = tree;
             g_self = self;
             // Advising blocks until the UI thread answers, so not on this thread.
-            // Usually this just works and an older copy (Wisp was updated) hands
-            // over once our first taskbar element arrives (ensure_window). If
-            // Explorer refuses a second watcher, ask the old copy to step down and
-            // retry for a moment; if it still refuses, the old copy has already
-            // put the normal taskbar back and Wisp asks for an Explorer restart.
+            // An older copy (Wisp was updated) hands over once our first taskbar
+            // element arrives (ensure_window). In an Explorer that has been
+            // running a long time, Explorer sometimes refuses a new watcher; then
+            // the old copy keeps working and Wisp asks for an Explorer restart.
             std::thread([tree, self] {
-                HRESULT hr = tree->AdviseVisualTreeChange(self.get());
-                if (FAILED(hr)) {
-                    while (HWND old = FindWindowExW(HWND_MESSAGE, nullptr, WINDOW_CLASS, nullptr)) {
-                        if (!SendMessageW(old, WM_TAP_RETIRE, 0, 0)) break;
-                    }
-                    for (int i = 0; i < 25 && FAILED(hr); i++) {
-                        Sleep(200);
-                        hr = tree->AdviseVisualTreeChange(self.get());
-                    }
+                HRESULT hr = E_FAIL;
+                for (int i = 0; i < 3 && FAILED(hr); i++) {
+                    if (i) Sleep(300);
+                    hr = tree->AdviseVisualTreeChange(self.get());
                 }
                 if (FAILED(hr)) log(L"advise", hresult_error(hr).message().c_str());
             }).detach();

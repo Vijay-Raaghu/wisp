@@ -12,6 +12,7 @@ mod settings;
 mod shelf;
 mod startup;
 mod tools;
+mod tray;
 mod voice;
 mod widgets;
 mod wallpaper;
@@ -83,10 +84,16 @@ pub fn run() {
             controls::controls_set_mute,
             controls::controls_set_power_mode,
             controls::controls_open_quick_settings,
+            controls::system_state,
+            controls::system_set_hotspot,
+            controls::system_set_airplane,
+            controls::system_open,
             dock::dock_options,
             dock::dock_set_options,
             dock::dock_restart_explorer,
             dock::dock_show_tray,
+            tray::notch_tray,
+            tray::notch_tray_click,
             clipboard::clipboard_list,
             clipboard::clipboard_copy,
             clipboard::clipboard_pin,

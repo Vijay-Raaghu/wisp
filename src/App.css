@@ -1094,3 +1094,182 @@ ul {
     transform: scaleY(1);
   }
 }
+
+/* ---------- system tab: the Windows tray and quick settings ---------- */
+.sys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+.sys-tray {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  border-radius: 12px;
+  background: var(--card);
+  flex: none;
+  font-size: 11.5px;
+}
+.sys-tray-icons {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.sys-tray-ico {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+}
+.sys-tray-ico:hover {
+  background: #ffffff14;
+}
+.sys-tray-ico img {
+  width: 16px;
+  height: 16px;
+}
+.sys-tray-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.sys-tray-empty {
+  color: var(--muted);
+  padding-left: 6px;
+}
+.sys-kb,
+.sys-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.sys-clock {
+  align-items: flex-end;
+}
+.sys-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+}
+.sys-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px 8px;
+}
+.sys-tile-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.sys-tile {
+  display: flex;
+  width: 100%;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--card);
+  outline: 1px solid #ffffff10;
+  outline-offset: -1px;
+  overflow: hidden;
+  transition: background-color 150ms ease-out;
+}
+.sys-tile.on {
+  background: var(--accent);
+  color: #1a1206;
+  outline-color: transparent;
+}
+.sys-tile button {
+  display: grid;
+  place-items: center;
+  color: inherit;
+  background: transparent; /* the tile itself carries the on/off colour */
+  border-radius: 0;
+}
+.sys-tile button:disabled {
+  opacity: 0.45;
+}
+.sys-tile-main {
+  flex: 1;
+}
+.sys-tile-more {
+  width: 24px;
+  border-left: 1px solid #00000026;
+}
+.sys-tile:not(.on) .sys-tile-more {
+  border-left-color: #ffffff12;
+}
+.sys-tile:not(.on) button:hover:not(:disabled) {
+  background: #ffffff0d;
+}
+.sys-tile.on button:hover:not(:disabled) {
+  background: #ffffff33;
+}
+.sys-tile-label {
+  max-width: 100%;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sys-sliders {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  padding: 0 4px;
+}
+.sys-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+.sys-foot-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.sys-foot-btn:hover:not(:disabled) {
+  background: #ffffff0d;
+  color: var(--fg);
+}
+.sys-foot-btn.warn {
+  color: #ff9a8a;
+}
+.sys-foot-btn.icon {
+  margin-left: auto;
+  padding: 0 6px;
+}
+.sys-error {
+  font-size: 11px;
+  color: #ff9a8a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+/* These sit on cards: no button fill of their own until hovered. */
+.sys-tray-ico,
+.sys-foot-btn,
+.ctl-mute {
+  background: transparent;
+}

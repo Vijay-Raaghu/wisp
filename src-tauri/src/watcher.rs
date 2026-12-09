@@ -42,6 +42,8 @@ const WALL_TIMER: usize = 2;
 const WALL_SETTLE_MS: u32 = 250;
 static WALL_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 const WM_SET_VOICE_MSG: u32 = crate::voice::WM_SET_VOICE;
+const TRAY_TIMER: usize = 6;
+const TRAY_SETTLE_MS: u32 = 150;
 
 pub fn start(app: AppHandle) {
     let _ = APP.set(app);
@@ -346,6 +348,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER if wp.0 == WALL_TIMER => {
             let _ = unsafe { KillTimer(Some(hwnd), WALL_TIMER) };
             crate::wallpaper::check_covered();
+            LRESULT(0)
+        }
+        WM_COPYDATA => {
+            // Tray icon messages relayed by the taskbar add-on (see tray.rs).
+            let cds = unsafe { &*(lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT) };
+            if cds.dwData == crate::tray::COPY_TRAY && !cds.lpData.is_null() {
+                let data = unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) };
+                if crate::tray::on_message(data) {
+                    unsafe { SetTimer(Some(hwnd), TRAY_TIMER, TRAY_SETTLE_MS, None) };
+                }
+                return LRESULT(1);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        WM_TIMER if wp.0 == TRAY_TIMER => {
+            let _ = unsafe { KillTimer(Some(hwnd), TRAY_TIMER) };
+            if let Some(app) = APP.get() {
+                use tauri::Emitter;
+                let _ = app.emit_to(notch::LABEL, "notch-tray", ());
+            }
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
