@@ -1,4 +1,5 @@
 mod clipboard;
+mod controls;
 mod dock;
 mod files;
 mod launcher;
@@ -12,6 +13,7 @@ mod shelf;
 mod startup;
 mod tools;
 mod voice;
+mod widgets;
 mod wallpaper;
 mod watcher;
 
@@ -73,9 +75,18 @@ pub fn run() {
             notch::notch_focus,
             power::set_coffee,
             power::power_status,
+            widgets::widgets_stats,
+            controls::controls_state,
+            controls::controls_set_radio,
+            controls::controls_set_brightness,
+            controls::controls_set_volume,
+            controls::controls_set_mute,
+            controls::controls_set_power_mode,
+            controls::controls_open_quick_settings,
             dock::dock_options,
             dock::dock_set_options,
             dock::dock_restart_explorer,
+            dock::dock_show_tray,
             clipboard::clipboard_list,
             clipboard::clipboard_copy,
             clipboard::clipboard_pin,

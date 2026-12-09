@@ -122,3 +122,70 @@ export const BatteryIcon = ({ level, charging }: { level: number; charging: bool
     {charging && <path d="M10.2 1.6 6.6 6.5h2.6L8.1 10.4l3.6-4.9H9.1z" fill="#000" stroke="#000" strokeWidth="0.6" strokeLinejoin="round" />}
   </svg>
 );
+
+// ---------- controls panel ----------
+export const Wifi = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M2 6.2a9 9 0 0 1 12 0M4.2 8.6a5.8 5.8 0 0 1 7.6 0M6.4 11a2.6 2.6 0 0 1 3.2 0" />
+    <circle cx="8" cy="13" r="0.6" fill="currentColor" />
+  </svg>
+);
+export const Bluetooth = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M4.5 5l7 6L8 14V2l3.5 3-7 6" />
+  </svg>
+);
+export const Mic = ({ size }: P) => (
+  <svg {...base(size)}>
+    <rect x="6" y="2" width="4" height="8" rx="2" />
+    <path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5V14" />
+  </svg>
+);
+export const MicOff = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M10 6.5V4a2 2 0 0 0-3.8-.9M6 6v2a2 2 0 0 0 3.2 1.6M3.5 8a4.5 4.5 0 0 0 7.4 3.4M12.5 8c0 .5-.1 1-.2 1.4M8 12.5V14M2.5 2.5l11 11" />
+  </svg>
+);
+export const Gauge = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M2.5 11a5.5 5.5 0 1 1 11 0M8 11l2.5-3.5" />
+  </svg>
+);
+export const Sun = ({ size }: P) => (
+  <svg {...base(size)}>
+    <circle cx="8" cy="8" r="2.5" />
+    <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" />
+  </svg>
+);
+export const Speaker = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M2.5 6v4h2.5l3.5 3V3L5 6z" />
+    <path d="M11 5.5a3.5 3.5 0 0 1 0 5" />
+  </svg>
+);
+export const SpeakerOff = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M2.5 6v4h2.5l3.5 3V3L5 6z" />
+    <path d="M11 6.5l3 3M14 6.5l-3 3" />
+  </svg>
+);
+export const Moon = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z" />
+  </svg>
+);
+export const Sliders = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6" />
+    <circle cx="10.5" cy="4.5" r="1.5" />
+    <circle cx="5.5" cy="11.5" r="1.5" />
+  </svg>
+);
+export const Grid = ({ size }: P) => (
+  <svg {...base(size)}>
+    <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+    <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+    <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+    <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+  </svg>
+);
