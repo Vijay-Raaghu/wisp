@@ -32,12 +32,16 @@ windows-future = "0.3"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
   "Devices_Radios",
+  "Devices_Bluetooth",
+  "Devices_Enumeration",
+  "Networking_NetworkOperators",
   "Foundation",
   "Foundation_Collections",
   "Networking_Connectivity",
   "Media_Control",
   "Media_SpeechRecognition",
   "Globalization",
+  "Win32_Globalization",
   "Storage",
   "Storage_Streams",
   "Win32_Foundation",

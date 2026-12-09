@@ -470,7 +470,7 @@ export default function Settings() {
               >
                 <option value="corner">Slide in at the bottom-right corner</option>
                 <option value="dock">Inside the dock (one long bar)</option>
-                <option value="hidden">Hidden (Win+A / Win+N still work)</option>
+                <option value="hidden">Only in the notch (System tab)</option>
               </select>
             </div>
           </fieldset>

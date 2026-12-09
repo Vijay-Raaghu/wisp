@@ -37,6 +37,17 @@ const CLSID: GUID = GUID::from_u128(0x6e2a4c7b_1d3e_4b6f_8a9e_47b90e1f5c2d);
 const WM_TAP_SET: u32 = WM_APP + 1;
 const WM_TAP_VERSION: u32 = WM_APP + 5;
 const WM_TAP_SHOW_TRAY: u32 = WM_APP + 8;
+const WM_TAP_TRAY_RESYNC: u32 = WM_APP + 10;
+
+/// Once per Wisp run: have apps send their tray icons again (tray.rs needs
+/// the ones added before Wisp started).
+fn tray_resync(h: HWND) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if !DONE.swap(true, Ordering::SeqCst) {
+        send(h, WM_TAP_TRAY_RESYNC, 0);
+    }
+}
 const COPY_THEME: usize = 0x5754_484D; // 'WTHM'
 
 const KEY: &str = "dock";
@@ -217,6 +228,7 @@ pub fn apply() -> Result<(), String> {
         if send(h, WM_TAP_VERSION, 0) == Some(build_id() as usize) {
             send_theme(h, &o.theme);
             send(h, WM_TAP_SET, f);
+            tray_resync(h);
             return Ok(());
         }
         // An older add-on from before a Wisp update: switch it off; a new one
@@ -233,6 +245,7 @@ pub fn apply() -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(200));
         if let Some(h) = tap_window() {
             if send(h, WM_TAP_VERSION, 0) == Some(build_id() as usize) {
+                tray_resync(h);
                 return Ok(());
             }
         }

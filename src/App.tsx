@@ -43,7 +43,7 @@ function usePower() {
 type Tab = "home" | "controls" | "widgets" | "clipboard" | "notes" | "shelf" | "tools";
 const TABS: { id: Tab; label: string; Icon: typeof HomeIcon }[] = [
   { id: "home", label: "Home", Icon: HomeIcon },
-  { id: "controls", label: "Controls", Icon: Sliders },
+  { id: "controls", label: "System: tray, Wi-Fi, Bluetooth, sound", Icon: Sliders },
   { id: "widgets", label: "Widgets", Icon: Grid },
   { id: "clipboard", label: "Clipboard", Icon: Clip },
   { id: "notes", label: "Notes", Icon: Note },
@@ -271,7 +271,7 @@ export default function App() {
       </div>
       <div className="body" aria-hidden={!open} inert={!open}>
         {tab === "home" && <Home timer={timer} coffee={coffee} toggleCoffee={toggleCoffee} media={media} />}
-        {tab === "controls" && <ControlsTab active={open} />}
+        {tab === "controls" && <ControlsTab active={open} power={power} />}
         {tab === "widgets" && <WidgetsTab active={open} />}
         {tab === "clipboard" && <ClipboardTab active={open} />}
         {tab === "notes" && <NotesTab active={open} />}

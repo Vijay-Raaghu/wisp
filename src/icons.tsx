@@ -189,3 +189,32 @@ export const Grid = ({ size }: P) => (
     <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
   </svg>
 );
+export const Gear = ({ size }: P) => (
+  <svg {...base(size)}>
+    <circle cx="8" cy="8" r="2" />
+    <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1" />
+    <circle cx="8" cy="8" r="4.2" />
+  </svg>
+);
+export const Hotspot = ({ size }: P) => (
+  <svg {...base(size)}>
+    <circle cx="8" cy="9" r="1.2" fill="currentColor" />
+    <path d="M5.4 11.6a3.7 3.7 0 0 1 0-5.2M10.6 6.4a3.7 3.7 0 0 1 0 5.2M3.2 13.8a6.8 6.8 0 0 1 0-9.6M12.8 4.2a6.8 6.8 0 0 1 0 9.6" />
+  </svg>
+);
+export const Plane = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M14 8c0-.6-.5-1-1-1H9.6L6.8 2.5H5.6L7 7H4L3 5.5H2L2.6 8 2 10.5h1L4 9h3l-1.4 4.5h1.2L9.6 9H13c.5 0 1-.4 1-1z" />
+  </svg>
+);
+export const Leaf = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M3 13c0-6 4-9.5 10-10-0.5 6-4 10-10 10zM3 13l5-5" />
+  </svg>
+);
+export const Target = ({ size }: P) => (
+  <svg {...base(size)}>
+    <circle cx="8" cy="8" r="5.5" />
+    <circle cx="8" cy="8" r="2" />
+  </svg>
+);

@@ -255,3 +255,135 @@ pub fn controls_open_quick_settings(app: tauri::AppHandle) {
     use tauri_plugin_opener::OpenerExt;
     let _ = app.opener().open_url("ms-actioncenter:controlcenter/&showFooter=true", None::<&str>);
 }
+
+// ---------- system tab extras: hotspot, airplane mode, Bluetooth device, keyboard, energy saver ----------
+
+use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice};
+use windows::Devices::Enumeration::DeviceInformation;
+use windows::Networking::NetworkOperators::{NetworkOperatorTetheringManager, TetheringOperationalState};
+
+/// Radios that were on before airplane mode, to switch back on afterwards.
+static AIRPLANE_SAVED: std::sync::Mutex<Vec<RadioKind>> = std::sync::Mutex::new(Vec::new());
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemState {
+    hotspot: Option<bool>,
+    airplane: bool,
+    bt_device: Option<String>,
+    /// e.g. "ENG" and "IN"
+    keyboard: Option<(String, String)>,
+    energy_saver: Option<bool>,
+}
+
+fn tethering() -> Option<NetworkOperatorTetheringManager> {
+    let profile = NetworkInformation::GetInternetConnectionProfile().ok()?;
+    NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile).ok()
+}
+
+fn all_radios() -> Vec<Radio> {
+    let Ok(Ok(list)) = Radio::GetRadiosAsync().map(|op| op.join()) else { return Vec::new() };
+    (0..list.Size().unwrap_or(0)).filter_map(|i| list.GetAt(i).ok()).collect()
+}
+
+fn connected_bt_device() -> Option<String> {
+    let selector = BluetoothDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected).ok()?;
+    let found = DeviceInformation::FindAllAsyncAqsFilter(&selector).ok()?.join().ok()?;
+    let first = found.GetAt(0).ok()?;
+    Some(first.Name().ok()?.to_string())
+}
+
+/// Language and region of the keyboard layout the foreground app uses ("ENG", "IN").
+fn keyboard() -> Option<(String, String)> {
+    use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO3166CTRYNAME, LOCALE_SISO639LANGNAME2};
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let tid = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let lcid = (GetKeyboardLayout(tid).0 as usize & 0xFFFF) as u32;
+        let read = |what| {
+            let mut buf = [0u16; 16];
+            let n = GetLocaleInfoW(lcid, what, Some(&mut buf)) as usize;
+            (n > 1).then(|| String::from_utf16_lossy(&buf[..n - 1]))
+        };
+        Some((read(LOCALE_SISO639LANGNAME2)?.chars().take(3).collect::<String>().to_uppercase(), read(LOCALE_SISO3166CTRYNAME)?))
+    }
+}
+
+fn energy_saver() -> Option<bool> {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut ps = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut ps) }.ok()?;
+    Some(ps.SystemStatusFlag & 1 != 0)
+}
+
+#[tauri::command]
+pub async fn system_state() -> SystemState {
+    mta(|| {
+        let radios = all_radios();
+        SystemState {
+            hotspot: tethering().and_then(|t| t.TetheringOperationalState().ok()).map(|s| s == TetheringOperationalState::On),
+            airplane: !radios.is_empty() && radios.iter().all(|r| r.State().ok() != Some(RadioState::On)) && !AIRPLANE_SAVED.lock().unwrap().is_empty(),
+            bt_device: connected_bt_device(),
+            keyboard: keyboard(),
+            energy_saver: energy_saver(),
+        }
+    })
+}
+
+#[tauri::command]
+pub async fn system_set_hotspot(on: bool) -> Result<(), String> {
+    mta(move || {
+        let t = tethering().ok_or("connect to the internet first to share it")?;
+        let result = if on { t.StartTetheringAsync() } else { t.StopTetheringAsync() }.and_then(|op| op.join()).map_err(|e| e.to_string())?;
+        match result.Status().map_err(|e| e.to_string())?.0 {
+            0 => Ok(()),
+            code => Err(result.AdditionalErrorMessage().map(|m| m.to_string()).ok().filter(|m| !m.is_empty()).unwrap_or(format!("hotspot error {code}"))),
+        }
+    })
+}
+
+/// Windows has no public airplane-mode switch: turn every radio off, and the
+/// ones that were on back on afterwards.
+#[tauri::command]
+pub async fn system_set_airplane(on: bool) -> Result<(), String> {
+    mta(move || {
+        let _ = Radio::RequestAccessAsync().and_then(|op| op.join());
+        let radios = all_radios();
+        if on {
+            let mut saved = AIRPLANE_SAVED.lock().unwrap();
+            *saved = radios.iter().filter(|r| r.State().ok() == Some(RadioState::On)).filter_map(|r| r.Kind().ok()).collect();
+            if saved.is_empty() {
+                saved.push(RadioKind::WiFi); // nothing was on: Wi-Fi comes back on afterwards
+            }
+            for r in &radios {
+                let _ = r.SetStateAsync(RadioState::Off).and_then(|op| op.join());
+            }
+        } else {
+            let saved = std::mem::take(&mut *AIRPLANE_SAVED.lock().unwrap());
+            for r in radios.iter().filter(|r| r.Kind().is_ok_and(|k| saved.contains(&k))) {
+                let _ = r.SetStateAsync(RadioState::On).and_then(|op| op.join());
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Windows Settings pages and flyouts the tiles open (Night light, Focus, Energy
+/// saver have no public switch; the Wi-Fi arrow opens the network list).
+#[tauri::command]
+pub fn system_open(app: tauri::AppHandle, page: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let uri = match page.as_str() {
+        "networks" => "ms-availablenetworks:",
+        "bluetooth" => "ms-settings:bluetooth",
+        "nightlight" => "ms-settings:nightlight",
+        "focus" => "ms-settings:focus",
+        "energysaver" => "ms-settings:batterysaver",
+        "hotspot" => "ms-settings:network-mobilehotspot",
+        "settings" => "ms-settings:",
+        "battery" => "ms-settings:batterysaver",
+        _ => return Err("unknown page".into()),
+    };
+    app.opener().open_url(uri, None::<&str>).map_err(|e| e.to_string())
+}
