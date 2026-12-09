@@ -22,7 +22,7 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewU
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO,
+    CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO,
     MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -197,46 +197,90 @@ pub fn wdock_set_region(window: WebviewWindow, rects: Vec<[f64; 4]>) {
 
 // ---------- glass behind the dock ----------
 
-/// Windows 11's own acrylic ("transient window" backdrop, the one menus
-/// and flyouts use) on the glass window, light or dark to match the theme.
-fn set_backdrop(hwnd: HWND, dark: bool) {
-    use windows::Win32::Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    };
-    use windows::Win32::UI::Controls::MARGINS;
-    unsafe {
-        let dark: i32 = dark as i32;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
-        let kind = DWMSBT_TRANSIENTWINDOW;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as *const _, 4);
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
-    }
+/// Glass window messages (sent from other threads; composition objects live
+/// on the glass thread). WPARAM = width | height << 16 (px), LPARAM = radius px.
+const WM_GLASS_SIZE: u32 = WM_APP + 1;
+/// Re-read the theme tint.
+const WM_GLASS_TINT: u32 = WM_APP + 2;
+
+/// The glass: Windows' composition engine draws the blurred desktop behind the
+/// window (host backdrop, the blur acrylic uses) plus the theme tint, clipped
+/// to an anti-aliased rounded rectangle the size of the pill.
+struct Glass {
+    _target: windows::UI::Composition::Desktop::DesktopWindowTarget,
+    root: windows::UI::Composition::ContainerVisual,
+    tint: windows::UI::Composition::CompositionColorBrush,
+    shape: windows::UI::Composition::CompositionRoundedRectangleGeometry,
 }
 
-/// Dark glass unless the theme's tint is a light colour.
-fn glass_dark() -> bool {
+thread_local! {
+    static GLASS_UI: std::cell::RefCell<Option<Glass>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The dock theme's tint for the glass (a light veil over the blur).
+fn glass_color() -> windows::UI::Color {
     let t = crate::dock::options().theme;
     let n = u32::from_str_radix(t.tint.trim_start_matches('#'), 16).unwrap_or(0x1c1c1e);
-    let luma = 0.2126 * ((n >> 16) & 255) as f64 + 0.7152 * ((n >> 8) & 255) as f64 + 0.0722 * (n & 255) as f64;
-    luma <= 150.0 || t.alpha < 0.25
+    let a = if t.glass { t.alpha.clamp(0.0, 1.0) * 0.55 + 0.1 } else { t.alpha.clamp(0.0, 1.0) };
+    windows::UI::Color { A: (a * 255.0) as u8, R: (n >> 16) as u8, G: (n >> 8) as u8, B: n as u8 }
+}
+
+unsafe fn glass_build(hwnd: HWND) -> windows::core::Result<Glass> {
+    use windows::core::Interface;
+    use windows_numerics::Vector2;
+    use windows::UI::Composition::Compositor;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND};
+    use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
+    unsafe {
+        let on: i32 = 1;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as *const _, 4);
+        let pref = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, 4);
+        let compositor = Compositor::new()?;
+        let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, true)?;
+        let root = compositor.CreateContainerVisual()?;
+        let blur = compositor.CreateSpriteVisual()?;
+        blur.SetBrush(&compositor.CreateHostBackdropBrush()?)?;
+        blur.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        let tint = compositor.CreateColorBrushWithColor(glass_color())?;
+        let veil = compositor.CreateSpriteVisual()?;
+        veil.SetBrush(&tint)?;
+        veil.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        root.Children()?.InsertAtTop(&blur)?;
+        root.Children()?.InsertAtTop(&veil)?;
+        let shape = compositor.CreateRoundedRectangleGeometry()?;
+        root.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
+        target.SetRoot(&root)?;
+        Ok(Glass { _target: target, root, tint, shape })
+    }
 }
 
 unsafe extern "system" fn glass_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            // Black = see-through here: the backdrop shows.
-            use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, FillRect, GetStockObject, BLACK_BRUSH, HBRUSH, PAINTSTRUCT};
-            unsafe {
-                let mut ps = PAINTSTRUCT::default();
-                let dc = BeginPaint(hwnd, &mut ps);
-                FillRect(dc, &ps.rcPaint, HBRUSH(GetStockObject(BLACK_BRUSH).0));
-                let _ = EndPaint(hwnd, &ps);
-            }
+        WM_GLASS_SIZE => {
+            use windows_numerics::Vector2;
+            let (w, h, r) = ((wp.0 & 0xffff) as f32, ((wp.0 >> 16) & 0xffff) as f32, lp.0 as f32);
+            GLASS_UI.with_borrow(|g| {
+                if let Some(g) = g {
+                    let size = Vector2 { X: w, Y: h };
+                    let _ = g.root.SetSize(size);
+                    let _ = g.shape.SetSize(size);
+                    let _ = g.shape.SetCornerRadius(Vector2 { X: r, Y: r });
+                }
+            });
+            LRESULT(0)
+        }
+        WM_GLASS_TINT => {
+            GLASS_UI.with_borrow(|g| {
+                if let Some(g) = g {
+                    let _ = g.tint.SetColor(glass_color());
+                }
+            });
             LRESULT(0)
         }
         WM_DESTROY => {
+            GLASS_UI.with_borrow_mut(|g| *g = None);
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
@@ -249,12 +293,23 @@ fn glass_start() {
         return;
     }
     std::thread::spawn(|| unsafe {
+        use windows::Win32::System::WinRT::{
+            CreateDispatcherQueueController, RoInitialize, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, RO_INIT_SINGLETHREADED,
+        };
+        let _ = RoInitialize(RO_INIT_SINGLETHREADED);
+        // Composition needs a dispatcher queue on this thread.
+        let opts = DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_NONE,
+        };
+        let Ok(_queue) = CreateDispatcherQueueController(opts) else { return };
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let class = w!("WispDockGlass");
         let wc = WNDCLASSW { lpfnWndProc: Some(glass_proc), hInstance: hinst.into(), lpszClassName: class, ..Default::default() };
         RegisterClassW(&wc);
         let Ok(hwnd) = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
             class,
             w!("Wisp dock glass"),
             WS_POPUP,
@@ -269,7 +324,13 @@ fn glass_start() {
         ) else {
             return;
         };
-        set_backdrop(hwnd, glass_dark());
+        match glass_build(hwnd) {
+            Ok(g) => GLASS_UI.with_borrow_mut(|slot| *slot = Some(g)),
+            Err(_) => {
+                let _ = DestroyWindow(hwnd);
+                return;
+            }
+        }
         GLASS.store(hwnd.0 as isize, Ordering::SeqCst);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -304,9 +365,8 @@ pub fn wdock_set_glass(window: WebviewWindow, rect: [f64; 4], radius: f64) {
             let _ = ShowWindow(glass, SW_HIDE);
             return;
         }
-        let r = (radius * s * 2.0).round() as i32;
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-        SetWindowRgn(glass, Some(rgn), false);
+        let r = (radius * s).round() as isize;
+        let _ = SendMessageW(glass, WM_GLASS_SIZE, Some(WPARAM((w as usize & 0xffff) | ((h as usize & 0xffff) << 16))), Some(LPARAM(r)));
         // Just below the dock window, so the dock draws on top of it.
         let after = window.hwnd().ok();
         let _ = SetWindowPos(glass, after, origin.x + x, origin.y + y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -317,7 +377,9 @@ pub fn wdock_set_glass(window: WebviewWindow, rect: [f64; 4], radius: f64) {
 pub fn retint() {
     let g = GLASS.load(Ordering::SeqCst);
     if g != 0 {
-        set_backdrop(HWND(g as _), glass_dark());
+        unsafe {
+            let _ = PostMessageW(Some(HWND(g as _)), WM_GLASS_TINT, WPARAM(0), LPARAM(0));
+        }
     }
     if let Some(app) = APP.get() {
         let _ = app.emit_to(LABEL, "wdock-theme", ());

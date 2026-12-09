@@ -28,6 +28,7 @@ base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62"
+windows-numerics = "0.3"
 windows-future = "0.3"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
@@ -37,6 +38,11 @@ windows = { version = "0.62", features = [
   "Networking_NetworkOperators",
   "Foundation",
   "Foundation_Collections",
+  "System",
+  "UI",
+  "UI_Composition",
+  "UI_Composition_Desktop",
+  "Win32_System_WinRT_Composition",
   "Networking_Connectivity",
   "Media_Control",
   "Media_SpeechRecognition",

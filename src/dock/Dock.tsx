@@ -343,7 +343,7 @@ export default function Dock() {
     "--pad": `${PAD}px`,
     "--bottom": `${BOTTOM}px`,
     "--radius": `${radius}px`,
-    "--tint": theme!.glass ? rgba(theme!.tint, Math.min(0.35, theme!.alpha * 0.4)) : rgba(theme!.tint, theme!.alpha),
+    "--tint": theme!.glass ? "transparent" : rgba(theme!.tint, theme!.alpha), // the native glass carries the tint
   } as React.CSSProperties;
   const menuGroup = menu?.kind === "app" ? groups.find((g) => g.key === menu.key) : undefined;
   const hoverGroup = hover ? groups.find((g) => g.key === hover) : undefined;
