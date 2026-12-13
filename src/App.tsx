@@ -23,6 +23,7 @@ const CLOSE_DELAY = 200; // ms grace before collapsing, so brushing the edge doe
 const DRAG_LEAVE_DELAY = 500; // a file drag that leaves gets longer to come back
 const TOAST_MS = 2500;
 const HUD_MS = 1600;
+const HOT_CLOSE_DELAY = 1200; // opened from the top edge but never entered
 interface Hud {
   kind: "volume" | "brightness";
   value: number;
@@ -129,6 +130,14 @@ export default function App() {
 
   useEffect(() => {
     const un = listen<boolean>("notch-visible", (e) => setVisible(e.payload));
+    // The collapsed island lets clicks through; touching the top edge opens it.
+    // If the mouse never comes down into the panel, it closes again.
+    const unHot = listen("notch-hot", () => {
+      expand().then(() => {
+        hovering.current = false;
+        collapse(HOT_CLOSE_DELAY);
+      });
+    });
     const noMenu = (e: MouseEvent) => e.preventDefault();
     const onBlur = () => {
       if (!hovering.current) collapse(0);
@@ -213,6 +222,7 @@ export default function App() {
     window.addEventListener("blur", onBlur);
     window.addEventListener("keydown", onKey);
     return () => {
+      unHot.then((f) => f());
       un.then((f) => f());
       unDrop.then((f) => f());
       unPick.then((f) => f());

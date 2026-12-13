@@ -306,6 +306,14 @@ User's list, with answers:
 
 **Idle:** Wisp 0.07 % CPU, 248 MB (9 processes); Explorer 0.01 %.
 
+### Fix: buttons under the island didn't work (2026-12-14)
+User: a window's close button sometimes didn't work with Wisp running (a snapped window's X sat under the island).
+- [x] The collapsed island is click-through (layered + WS_EX_TRANSPARENT): tabs, close buttons and anything else under it get the click. A 3 px, almost invisible strip at the very top edge (above the island) opens the notch, for the mouse and for files dragged onto it (OLE drop target); it closes again if the mouse never comes down into the panel.
+- [x] Same problem elsewhere: the notch's glass window (500 x 300 at the top, glass themes) caught clicks for the whole area; glass windows are click-through now. The genie overlay covered the whole screen for 0.4 s; it now only covers what it draws.
+- [x] A startup race made the edge strip's thread wait on the main thread, which also hung quitting; it positions itself directly now.
+- [x] Security: a strict Content Security Policy for every Wisp page (only Wisp's own scripts; images/media from Wisp, data: and the wallpapers folder; network only to Open-Meteo for weather). File commands were checked: notes, plugins and the wallpaper changer reject paths outside their folders.
+- Checked: hit-testing at the island = the window underneath, at the top edge = the strip; opens from the top edge, closes when the mouse leaves, dock and Walls tab still work, quits cleanly.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.
