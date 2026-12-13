@@ -4,7 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { COLLAPSED, EXPANDED, reducedMotion, setRegion, takeFocus } from "./notch";
 import { format, remainingOf, useTimer, type Timer } from "./timer";
-import { BatteryIcon, Clip, Cup, Grid, Home as HomeIcon, Note, Pipette, Sliders, Tray } from "./icons";
+import { BatteryIcon, Clip, Cup, Grid, Home as HomeIcon, Note, Picture, Pipette, Sliders, Speaker, SpeakerOff, Sun, Tray } from "./icons";
+import { useNotchTheme } from "./useNotchTheme";
+import WallsTab from "./WallsTab";
+import { useArtColor } from "./useArtColor";
 import { useClock } from "./useClock";
 import Home from "./Home";
 import ControlsTab from "./ControlsTab";
@@ -19,6 +22,12 @@ import "./App.css";
 const CLOSE_DELAY = 200; // ms grace before collapsing, so brushing the edge doesn't flicker
 const DRAG_LEAVE_DELAY = 500; // a file drag that leaves gets longer to come back
 const TOAST_MS = 2500;
+const HUD_MS = 1600;
+interface Hud {
+  kind: "volume" | "brightness";
+  value: number;
+  muted: boolean;
+}
 
 interface Power {
   hasBattery: boolean;
@@ -40,12 +49,13 @@ function usePower() {
   return power;
 }
 
-type Tab = "home" | "controls" | "widgets" | "clipboard" | "notes" | "shelf" | "tools";
+type Tab = "home" | "controls" | "widgets" | "walls" | "clipboard" | "notes" | "shelf" | "tools";
 const TABS: { id: Tab; name: string; label: string; Icon: typeof HomeIcon }[] = [
   { id: "home", name: "Home", label: "Home: music, timer, coffee", Icon: HomeIcon },
   { id: "controls", name: "System", label: "System: tray, Wi-Fi, Bluetooth, sound", Icon: Sliders },
   { id: "widgets", name: "Widgets", label: "Widgets: date, weather, system monitor", Icon: Grid },
-  { id: "clipboard", name: "Clipboard", label: "Clipboard history", Icon: Clip },
+  { id: "walls", name: "Walls", label: "Wallpapers", Icon: Picture },
+  { id: "clipboard", name: "Clips", label: "Clipboard history", Icon: Clip },
   { id: "notes", name: "Notes", label: "Notes", Icon: Note },
   { id: "shelf", name: "Shelf", label: "Shelf: files to drag elsewhere", Icon: Tray },
   { id: "tools", name: "Tools", label: "Color picker and snip", Icon: Pipette },
@@ -83,6 +93,39 @@ export default function App() {
   const shelf = useShelf();
   const power = usePower();
   const now = useClock();
+  const look = useNotchTheme();
+  // Lively notch (Settings -> Notch): HUD, activities, glow, greeting.
+  const [lively, setLively] = useState(false);
+  const [hud, setHud] = useState<Hud | null>(null);
+  const [sweep, setSweep] = useState(false);
+  const hudTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const wasCharging = useRef<boolean | null>(null);
+  const glow = useArtColor(lively && media?.playing ? media.art : null);
+  useEffect(() => {
+    invoke<boolean>("lively_get").then(setLively).catch(() => {});
+    const un = listen<boolean>("lively-changed", (e) => setLively(e.payload));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+  // Charger plugged in: "Charging 78%" and a green sweep across the island.
+  useEffect(() => {
+    if (!power?.hasBattery) return;
+    const was = wasCharging.current;
+    wasCharging.current = power.charging;
+    if (lively && was === false && power.charging) {
+      setToast(`Charging ${power.battery}%`);
+      clearTimeout(toastTimer.current);
+      toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
+      setSweep(true);
+      setTimeout(() => setSweep(false), 1300);
+    }
+  }, [power?.charging, power?.hasBattery, power?.battery, lively]);
+
+  // Glass themes: the native glass behind the notch morphs with it.
+  useEffect(() => {
+    if (look.glass) invoke("notch_glass", { open }).catch(() => {});
+  }, [open, look.glass]);
 
   useEffect(() => {
     const un = listen<boolean>("notch-visible", (e) => setVisible(e.payload));
@@ -128,7 +171,7 @@ export default function App() {
       flash(`Copied ${e.payload.hex}`);
     });
     // Commands from the launcher ("timer 10m", "coffee on").
-    const unCmd = listen<{ type: string; minutes?: number; on?: boolean; text?: string }>("notch-command", (e) => {
+    const unCmd = listen<{ type: string; minutes?: number; on?: boolean; text?: string; kind?: string; value?: number; muted?: boolean }>("notch-command", (e) => {
       const c = e.payload;
       if (c.type === "timer" && c.minutes) {
         timer.pick(c.minutes);
@@ -140,6 +183,16 @@ export default function App() {
         flash(on ? "Coffee on" : "Coffee off");
       } else if (c.type === "toast" && c.text) {
         flash(c.text); // launcher plugin output
+      } else if (c.type === "hud" && (c.kind === "volume" || c.kind === "brightness") && typeof c.value === "number") {
+        // Lively notch: volume / brightness keys show a bar in the island.
+        clearTimeout(hudTimer.current);
+        setHud({ kind: c.kind, value: c.value, muted: !!c.muted });
+        hudTimer.current = setTimeout(() => setHud(null), HUD_MS);
+      } else if (c.type === "greet") {
+        const h = new Date().getHours();
+        flash(h < 5 ? "Up late?" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 22 ? "Good evening" : "Good night");
+      } else if (c.type === "activity" && c.text) {
+        flash(c.text); // e.g. headphones connected: their name
       }
     });
     // Push-to-talk (Rust): listening states, then what it did.
@@ -232,7 +285,8 @@ export default function App() {
 
   return (
     <div
-      className={`notch${open ? " open" : ""}`}
+      className={`notch${open ? " open" : ""}${look.light ? " light" : ""}${look.glass ? " glass" : ""}${lively ? " lively" : ""}`}
+      style={{ background: look.bg }}
       onMouseEnter={expand}
       onMouseLeave={onLeave}
       onMouseMove={() => {
@@ -267,6 +321,9 @@ export default function App() {
           voice={voice}
           power={power}
           now={now}
+          hud={hud}
+          glow={glow}
+          sweep={sweep}
         />
         <span />
       </div>
@@ -274,6 +331,7 @@ export default function App() {
         {tab === "home" && <Home timer={timer} coffee={coffee} toggleCoffee={toggleCoffee} media={media} active={open} />}
         {tab === "controls" && <ControlsTab active={open} />}
         {tab === "widgets" && <WidgetsTab active={open} />}
+        {tab === "walls" && <WallsTab active={open} />}
         {tab === "clipboard" && <ClipboardTab active={open} />}
         {tab === "notes" && <NotesTab active={open} />}
         {tab === "shelf" && <ShelfTab items={shelf} dragOut={dragOut} />}
@@ -293,7 +351,13 @@ function Status({
   voice,
   power,
   now,
+  hud,
+  glow,
+  sweep,
 }: {
+  hud: Hud | null;
+  glow: string | null;
+  sweep: boolean;
   timer: Timer;
   coffee: boolean;
   media: Media | null;
@@ -309,12 +373,26 @@ function Status({
   if (s.status === "done") right = "Time's up";
   if (toast) right = toast;
   if (voice) right = voice;
-  const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
+  const time = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true }); // "11:17 PM"
   // Music playing and nothing else to say: the pill shows the track instead of the battery.
   const music = !!media?.playing && !right;
   const showBattery = power?.hasBattery && !toast && !voice && !music; // a toast borrows the battery's spot for a moment
+  if (hud) {
+    const v = hud.kind === "volume" && hud.muted ? 0 : hud.value;
+    return (
+      <div className={`status hud${glow ? " glow" : ""}`} style={glow ? ({ "--glow": glow } as React.CSSProperties) : undefined}>
+        <span className="hud-icon" aria-hidden>
+          {hud.kind === "brightness" ? <Sun size={14} /> : v === 0 ? <SpeakerOff size={14} /> : <Speaker size={14} />}
+        </span>
+        <span className="hud-bar" role="meter" aria-valuenow={v} aria-label={hud.kind === "volume" ? "Volume" : "Brightness"}>
+          <i style={{ width: `${v}%` }} />
+        </span>
+        <span className="hud-value">{v}</span>
+      </div>
+    );
+  }
   return (
-    <div className="status">
+    <div className={`status${glow ? " glow" : ""}${sweep ? " sweep" : ""}`} style={glow ? ({ "--glow": glow } as React.CSSProperties) : undefined}>
       <span className="pill-clock">{time}</span>
       <span className="status-left">
         {media?.playing && media.art && <img className="pill-art" src={media.art} alt="" draggable={false} />}

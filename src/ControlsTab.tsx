@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Bluetooth, Gear, Hotspot, Leaf, Mic, MicOff, Moon, Plane, Speaker, SpeakerOff, Sun, Target, Wifi } from "./icons";
+import { Bluetooth, Gear, Grid, Hotspot, Leaf, Mic, MicOff, Moon, Plane, Speaker, SpeakerOff, Sun, Target, Wifi } from "./icons";
 
 interface Controls {
   wifi: boolean | null;
@@ -41,7 +41,7 @@ const SLIDER_SAVE_MS = 60; // brightness/volume follow the slider without floodi
 export default function ControlsTab({ active }: { active: boolean }) {
   const [c, setC] = useState<Controls | null>(null);
   const [sys, setSys] = useState<SystemState | null>(null);
-  const [view, setView] = useState<"main" | "wifi" | "bt">("main");
+  const [view, setView] = useState<"main" | "wifi" | "bt" | "tray">("main");
   const [error, setError] = useState<string | null>(null);
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
@@ -104,10 +104,11 @@ export default function ControlsTab({ active }: { active: boolean }) {
     );
   }
 
+  if (view === "tray") return <TrayPanel back={() => setView("main")} />;
+
   const volume = c.muted ? 0 : Math.round((c.volume ?? 0) * 100);
   return (
     <div className="sys">
-      <TrayRow keyboard={sys.keyboard} active={active} />
       <div className="sys-mid">
         <VSlider
           label="Brightness"
@@ -197,6 +198,9 @@ export default function ControlsTab({ active }: { active: boolean }) {
             </button>
           ))}
         </div>
+        <button className="sys-gear" aria-label="Tray apps" title="Tray apps" onClick={() => setView("tray")}>
+          <Grid size={15} />
+        </button>
         <button className="sys-gear" aria-label="Windows Settings" title="Windows Settings" onClick={() => open("settings")}>
           <Gear size={15} />
         </button>
@@ -256,27 +260,32 @@ function VSlider({ label, value, disabled, icon, onChange }: { label: string; va
   );
 }
 
-/** Your tray app icons (real clicks and menus) and the keyboard language. */
-function TrayRow({ keyboard, active }: { keyboard: [string, string] | null; active: boolean }) {
-  const [icons, setIcons] = useState<TrayIcon[]>([]);
+/** Your tray app icons (real clicks and menus), out of the way until asked for. */
+function TrayPanel({ back }: { back: () => void }) {
+  const [icons, setIcons] = useState<TrayIcon[] | null>(null);
   useEffect(() => {
-    if (!active) return;
-    const load = () => invoke<TrayIcon[]>("notch_tray").then(setIcons).catch(() => {});
+    const load = () => invoke<TrayIcon[]>("notch_tray").then(setIcons).catch(() => setIcons([]));
     load();
     const un = listen("notch-tray", load);
     return () => {
       un.then((f) => f());
     };
-  }, [active]);
+  }, []);
   const click = (e: React.MouseEvent, key: string, button: "left" | "right" | "double") => {
     e.preventDefault();
     const dpr = window.devicePixelRatio || 1;
     invoke("notch_tray_click", { key, button, x: Math.round(e.screenX * dpr), y: Math.round(e.screenY * dpr) });
   };
   return (
-    <div className="sys-tray" role="group" aria-label="Tray apps">
-      <div className="sys-tray-icons">
-        {icons.map((t) => (
+    <div className="sys">
+      <div className="sys-list-head">
+        <button className="sys-back" onClick={back} aria-label="Back">
+          <Chevron back />
+          <span>Tray apps</span>
+        </button>
+      </div>
+      <div className="sys-tray-grid" role="group" aria-label="Tray apps">
+        {icons?.map((t) => (
           <button
             key={t.key}
             className="sys-tray-ico"
@@ -289,14 +298,9 @@ function TrayRow({ keyboard, active }: { keyboard: [string, string] | null; acti
             {t.icon ? <img src={t.icon} alt="" draggable={false} /> : <span className="sys-tray-dot" />}
           </button>
         ))}
-        {icons.length === 0 && <span className="sys-muted">Tray apps show up here</span>}
+        {icons?.length === 0 && <span className="sys-muted">Tray apps show up here</span>}
       </div>
-      {keyboard && (
-        <span className="sys-kb" title="Keyboard language (Win+Space switches)">
-          {keyboard[0]}
-          <small>{keyboard[1]}</small>
-        </span>
-      )}
+      <p className="sys-muted small">Click for the app, right-click for its menu.</p>
     </div>
   );
 }

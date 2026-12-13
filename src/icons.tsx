@@ -222,3 +222,10 @@ export const Target = ({ size }: P) => (
     <circle cx="8" cy="8" r="2" />
   </svg>
 );
+export const Picture = ({ size }: P) => (
+  <svg {...base(size)}>
+    <rect x="2" y="3" width="12" height="10" rx="2" />
+    <path d="M2.5 11.5l3.5-3.5 3 3 2-2 2.5 2.5" />
+    <circle cx="10.5" cy="6" r="1" />
+  </svg>
+);

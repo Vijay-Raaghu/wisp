@@ -5,7 +5,8 @@
 Wisp's notch silhouette (the curved shoulders and bottom corners) and its
 opening curve follow the geometry and timing in Muelle's menu-bar island
 (`apps/dock/src/gfx.rs`, `apps/dock/src/menubar/render.rs`), and later dock
-work takes ideas and code from it.
+work takes ideas and code from it. The genie minimize curves (`src-tauri/src/genie.rs`)
+follow `crates/muelle-core/src/genie.rs`.
 <https://github.com/crafter-station/Muelle>
 
 MIT License

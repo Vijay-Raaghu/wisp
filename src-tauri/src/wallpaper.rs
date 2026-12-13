@@ -62,6 +62,11 @@ fn opts() -> &'static Mutex<Options> {
     })
 }
 
+/// Wisp's live wallpaper is playing (its colour then comes from the player).
+pub fn live_on() -> bool {
+    opts().lock().unwrap().enabled && APP.get().is_some_and(|a| a.get_webview_window(LABEL).is_some())
+}
+
 pub fn library() -> Option<PathBuf> {
     let dir = APP.get()?.path().video_dir().ok()?.join("Wisp Wallpapers");
     std::fs::create_dir_all(&dir).ok()?;
@@ -384,6 +389,7 @@ pub async fn wall_set_options(app: AppHandle, options: Options) -> Result<(), St
         start(&app)
     } else if !options.enabled && old.enabled {
         stop(&app);
+        crate::theme::refresh_from_windows(); // back to the normal wallpaper's colour
         Ok(())
     } else {
         if options.enabled && (options.file != old.file || options.fps != old.fps) {
@@ -429,4 +435,146 @@ pub fn wall_open_folder(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let dir = library().ok_or("no Videos folder")?;
     app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+// ---------- wallpaper changer (the notch's Walls tab) ----------
+
+/// Pictures in the same folder become the normal Windows wallpaper.
+const PICTURES: &[&str] = &["jpg", "jpeg", "png", "bmp", "webp"];
+/// The user's own Windows wallpaper, saved before the changer first sets one.
+const ORIGINAL_KEY: &str = "wallpaperOriginal";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallItem {
+    name: String,
+    /// "picture" or "live"
+    kind: &'static str,
+    thumb: Option<String>,
+    current: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallLibrary {
+    items: Vec<WallItem>,
+    has_original: bool,
+}
+
+fn windows_wallpaper() -> String {
+    let mut buf = [0u16; 520];
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETDESKWALLPAPER, buf.len() as u32, Some(buf.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    String::from_utf16_lossy(&buf[..n])
+}
+
+fn set_windows_wallpaper(path: &str) -> Result<(), String> {
+    let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(wide.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
+            .map_err(|e| format!("couldn't set the wallpaper: {e}"))
+    }
+}
+
+static THUMBS: Mutex<Vec<(String, u64, String)>> = Mutex::new(Vec::new()); // (path, size, png)
+
+/// Everything in the folder, with thumbnails (cached by path and size).
+#[tauri::command]
+pub async fn wall_library() -> WallLibrary {
+    let Some(dir) = library() else { return WallLibrary { items: vec![], has_original: false } };
+    let live = opts().lock().unwrap().clone();
+    let live_on = live_on();
+    let current_pic = windows_wallpaper().to_lowercase();
+    let mut files: Vec<(String, String, &'static str, u64)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let ext = p.extension()?.to_str()?.to_lowercase();
+            let kind = if EXTS.contains(&ext.as_str()) {
+                "live"
+            } else if PICTURES.contains(&ext.as_str()) {
+                "picture"
+            } else {
+                return None;
+            };
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            Some((e.file_name().to_string_lossy().to_string(), p.to_string_lossy().to_string(), kind, size))
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    let want: Vec<(String, u64)> = files.iter().map(|f| (f.1.clone(), f.3)).collect();
+    let thumbs = crate::launcher::sta(move || {
+        let cache = THUMBS.lock().unwrap().clone();
+        want.into_iter()
+            .map(|(path, size)| {
+                let hit = cache.iter().find(|c| c.0 == path && c.1 == size).map(|c| c.2.clone());
+                let png = hit.or_else(|| unsafe { crate::launcher::thumbnail(&path, 160) });
+                (path, size, png)
+            })
+            .collect::<Vec<_>>()
+    });
+    *THUMBS.lock().unwrap() = thumbs.iter().filter_map(|(p, s, t)| Some((p.clone(), *s, t.clone()?))).collect();
+    let items = files
+        .into_iter()
+        .zip(thumbs)
+        .map(|((name, path, kind, _), (_, _, thumb))| WallItem {
+            current: if kind == "live" { live_on && live.file.as_deref() == Some(name.as_str()) } else { !live_on && path.to_lowercase() == current_pic },
+            name,
+            kind,
+            thumb,
+        })
+        .collect();
+    WallLibrary { items, has_original: settings::load().get(ORIGINAL_KEY).is_some_and(|v| !v.is_null()) }
+}
+
+/// Use one: a picture becomes the Windows wallpaper (live wallpaper off), a
+/// video or GIF becomes the live wallpaper. Your own wallpaper is saved first.
+#[tauri::command]
+pub async fn wall_apply(app: AppHandle, name: String) -> Result<(), String> {
+    let dir = library().ok_or("no Videos folder")?;
+    let path = dir.join(&name);
+    if !path.is_file() || path.parent() != Some(dir.as_path()) {
+        return Err("that file isn't in the Wisp Wallpapers folder".into());
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let mut o = opts().lock().unwrap().clone();
+    if EXTS.contains(&ext.as_str()) {
+        o.enabled = true;
+        o.file = Some(name);
+        return wall_set_options(app, o).await;
+    }
+    if !PICTURES.contains(&ext.as_str()) {
+        return Err("not a picture, video or GIF".into());
+    }
+    if settings::load().get(ORIGINAL_KEY).is_none_or(|v| v.is_null()) {
+        settings::set(ORIGINAL_KEY, serde_json::json!({ "path": windows_wallpaper() }));
+    }
+    if o.enabled {
+        o.enabled = false;
+        wall_set_options(app.clone(), o).await?;
+    }
+    set_windows_wallpaper(&path.to_string_lossy())?;
+    let _ = app.emit("wall-status", ());
+    Ok(())
+}
+
+/// Back to the wallpaper you had before the changer (live wallpaper off).
+#[tauri::command]
+pub async fn wall_restore_original(app: AppHandle) -> Result<(), String> {
+    let mut o = opts().lock().unwrap().clone();
+    if o.enabled {
+        o.enabled = false;
+        wall_set_options(app.clone(), o).await?;
+    }
+    let saved = settings::load().get(ORIGINAL_KEY).and_then(|v| v.get("path")).and_then(|v| v.as_str()).map(String::from);
+    if let Some(p) = saved {
+        set_windows_wallpaper(&p)?;
+        settings::set(ORIGINAL_KEY, serde_json::Value::Null);
+    }
+    let _ = app.emit("wall-status", ());
+    Ok(())
 }

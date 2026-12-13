@@ -27,6 +27,8 @@ interface Theme {
 interface Options {
   enabled: boolean;
   own: boolean;
+  autohide: boolean;
+  genie: boolean;
   zoom: boolean;
   theme: Theme & Record<string, unknown>;
 }
@@ -61,6 +63,8 @@ const EASE = 0.3; // share of the way to the target size covered each frame
 const PAD = 6; // pill padding around the icons
 const BOTTOM = 8; // gap between the pill and the screen edge
 const BOUNCE_MS = 2400;
+const HIDE_DELAY = 600; // auto-hide: wait this long after the mouse leaves
+const SLIDE_MS = 320; // auto-hide slide, plus a little: the glass follows for this long
 
 const fileName = (p: string) => p.split("\\").pop()?.toLowerCase() ?? "";
 const matchOf = (w: Win) => (w.aumid ? `aumid:${w.aumid}` : fileName(w.exe));
@@ -115,6 +119,9 @@ export default function Dock() {
   const bgRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
+  const edgeRef = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(false); // auto-hide: revealed by the mouse
+  const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const items = useRef<(HTMLElement | null)[]>([]);
   const sizes = useRef<number[]>([]);
   const mouseX = useRef<number | null>(null);
@@ -165,6 +172,7 @@ export default function Dock() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const groupsRef = useRef<Group[]>([]);
   const groups = useMemo<Group[]>(() => {
     const out: Group[] = pins.map((p) => ({ ...p, pinned: true, windows: [] }));
     for (const w of wins) {
@@ -192,6 +200,7 @@ export default function Dock() {
       a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : a.pinned ? 0 : firstSeen.current.get(a.key)! - firstSeen.current.get(b.key)!,
     );
   }, [pins, wins]);
+  groupsRef.current = groups;
 
   // A launch bounce ends when the app's window shows up.
   useEffect(() => {
@@ -216,7 +225,7 @@ export default function Dock() {
   /** Tell Rust what is clickable (window region) and where the glass goes. */
   function report(force = false) {
     const rects: number[][] = [];
-    for (const el of [pillRef.current, bgRef.current, labelRef.current, menuRef.current]) {
+    for (const el of [pillRef.current, bgRef.current, labelRef.current, menuRef.current, edgeRef.current]) {
       if (!el) continue;
       const r = el.getBoundingClientRect();
       if (r.width && r.height) rects.push([r.left, r.top, r.width, r.height]);
@@ -272,6 +281,19 @@ export default function Dock() {
     placeLabel();
     report();
     if (moving || mx !== null) raf.current = requestAnimationFrame(frame);
+    else reportSlots();
+  }
+
+  /** Genie: where each window's icon is, once the dock is at rest. */
+  function reportSlots() {
+    const slots: [number, number[]][] = [];
+    groupsRef.current.forEach((g, i) => {
+      const el = items.current[i + 1];
+      if (!el || !g.windows.length) return;
+      const r = el.getBoundingClientRect();
+      for (const w of g.windows) slots.push([w.hwnd, [r.left, r.top, r.width, r.height]]);
+    });
+    invoke("wdock_slots", { slots });
   }
   /** The name above the icon under the mouse follows the icon as it grows. */
   function placeLabel() {
@@ -294,6 +316,10 @@ export default function Dock() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups.length, base, zoom, theme?.glass, menu]);
   useEffect(() => report(true), [radius, theme?.glass]); // eslint-disable-line react-hooks/exhaustive-deps
+  // New windows (even in an existing group): tell the genie where they'd land.
+  useEffect(() => {
+    if (!raf.current) reportSlots();
+  }, [groups]); // eslint-disable-line react-hooks/exhaustive-deps
   // The label just mounted: put it over its icon before it paints.
   useLayoutEffect(() => {
     placeLabel();
@@ -336,6 +362,28 @@ export default function Dock() {
     if (opts) invoke("dock_set_options", { options: { ...opts, own: false, enabled: false } });
   }
 
+  // Auto-hide: while sliding, keep the glass and the clickable area on the pill.
+  const tucked = !!opts?.autohide && !shown && !menu;
+  useEffect(() => {
+    const end = performance.now() + SLIDE_MS;
+    let id = 0;
+    const step = () => {
+      report();
+      if (performance.now() < end) id = requestAnimationFrame(step);
+    };
+    id = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tucked]);
+  const reveal = () => {
+    clearTimeout(hideTimer.current);
+    setShown(true);
+  };
+  const tuckLater = () => {
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setShown(false), HIDE_DELAY);
+  };
+
   if (!opts) return null;
   const light = isLight(theme!.tint) && theme!.alpha >= 0.25;
   const style = {
@@ -353,7 +401,7 @@ export default function Dock() {
   const menuLeft = (x: number) => Math.min(Math.max(x, 130), window.innerWidth - 130);
 
   return (
-    <div ref={rootRef} className={`dk-root${light ? " light" : ""}${theme!.dots ? "" : " no-dots"}`} style={style}>
+    <div ref={rootRef} className={`dk-root${light ? " light" : ""}${theme!.dots ? "" : " no-dots"}${tucked ? " tucked" : ""}`} style={style}>
       {labelText && (
         <div ref={labelRef} className="dk-label" data-for={hover!}>
           {labelText}
@@ -433,18 +481,22 @@ export default function Dock() {
         </div>
       )}
 
+      {tucked && <div ref={edgeRef} className="dk-edge" onPointerEnter={reveal} aria-hidden />}
       <div
         ref={pillRef}
         className="dk-pill"
         role="toolbar"
         aria-label="Wisp dock"
+        onPointerEnter={() => clearTimeout(hideTimer.current)}
         onPointerMove={(e) => {
+          if (tucked) return;
           mouseX.current = e.clientX;
           kick();
         }}
         onPointerLeave={() => {
           mouseX.current = null;
           kick();
+          if (opts.autohide) tuckLater();
         }}
         onContextMenu={(e) => {
           if ((e.target as HTMLElement).closest(".dk-item")) return;

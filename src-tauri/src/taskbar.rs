@@ -32,6 +32,10 @@ use crate::settings;
 pub const WM_TASKBAR: u32 = WM_APP + 6;
 /// Settings key holding the taskbar's own auto-hide setting while Wisp has it hidden.
 const SAVED: &str = "taskbarRestore";
+/// The user's own auto-hide value while Settings -> "Hide automatically" has it on.
+const SAVED_AUTOHIDE: &str = "autohideRestore";
+/// Watcher message: bring Windows' auto-hide in line with the option.
+pub const WM_AUTOHIDE: u32 = WM_APP + 7;
 
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
@@ -99,8 +103,47 @@ pub fn request(hide: bool) {
     }
 }
 
+/// Ask the watcher thread to apply the "Hide automatically" option.
+pub fn request_autohide() {
+    if let Some(h) = crate::watcher::hwnd() {
+        unsafe {
+            let _ = PostMessageW(Some(h), WM_AUTOHIDE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Settings -> Taskbar -> "Hide automatically" for the Windows and restyled
+/// taskbar: Windows' own auto-hide, with the user's value saved first and put
+/// back when it's off (or Wisp quits: `on` = false). The Wisp dock hides the
+/// taskbar itself and slides on its own, so it's left alone then.
+pub fn apply_autohide(on: bool) {
+    if is_hidden() {
+        return;
+    }
+    let saved = settings::load().get(SAVED_AUTOHIDE).and_then(|v| v.get("autohide")).and_then(|v| v.as_bool());
+    if on {
+        if saved.is_none() {
+            settings::set(SAVED_AUTOHIDE, serde_json::json!({ "autohide": autohide() }));
+        }
+        set_autohide(true);
+    } else if let Some(was) = saved {
+        set_autohide(was);
+        settings::set(SAVED_AUTOHIDE, serde_json::Value::Null);
+    }
+}
+
+/// The option as it applies now (off while the Wisp dock replaces the taskbar).
+pub fn autohide_wanted() -> bool {
+    let o = crate::dock::options();
+    o.autohide && !o.own
+}
+
 /// Watcher thread: hide the taskbar (safe to call again, e.g. after Explorer restarts).
 pub fn hide() {
+    // Put the user's own auto-hide back first, so that's what gets saved.
+    if !is_hidden() {
+        apply_autohide(false);
+    }
     if saved_autohide().is_none() {
         // Remember the user's own setting before the first change.
         settings::set(SAVED, serde_json::json!({ "autohide": autohide() }));

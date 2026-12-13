@@ -62,10 +62,15 @@ fn network_name() -> Option<String> {
 // ---------- brightness (WMI root\WMI, laptop panels) ----------
 
 unsafe fn wmi() -> Option<IWbemServices> {
+    unsafe { wmi_at("ROOT\\WMI") }
+}
+
+/// A WMI namespace (COM must be initialised on this thread).
+pub(crate) unsafe fn wmi_at(namespace: &str) -> Option<IWbemServices> {
     unsafe {
         let loc: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).ok()?;
         let svc = loc
-            .ConnectServer(&BSTR::from("ROOT\\WMI"), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None)
+            .ConnectServer(&BSTR::from(namespace), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None)
             .ok()?;
         CoSetProxyBlanket(&svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, None, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE)
             .ok()?;
@@ -73,7 +78,7 @@ unsafe fn wmi() -> Option<IWbemServices> {
     }
 }
 
-unsafe fn first(svc: &IWbemServices, query: &str) -> Option<IWbemClassObject> {
+pub(crate) unsafe fn first(svc: &IWbemServices, query: &str) -> Option<IWbemClassObject> {
     unsafe {
         let en = svc
             .ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, None)
