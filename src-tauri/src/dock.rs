@@ -60,13 +60,18 @@ pub struct Options {
     pub enabled: bool,
     /// Wisp's own dock instead of the taskbar (wdock.rs). Wins over `enabled`.
     pub own: bool,
+    /// Hide automatically: Windows' own auto-hide for the taskbar (both
+    /// Windows and restyled), or the Wisp dock slides away.
+    pub autohide: bool,
+    /// Wisp dock: minimized windows flow into their icon (genie.rs).
+    pub genie: bool,
     pub zoom: bool,
     pub theme: Theme,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { enabled: false, own: false, zoom: true, theme: Theme::default() }
+        Self { enabled: false, own: false, autohide: false, genie: true, zoom: true, theme: Theme::default() }
     }
 }
 
@@ -112,6 +117,15 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// With "Match wallpaper" the colour comes from the wallpaper (theme.rs).
+    pub fn effective(&self) -> Theme {
+        if self.preset != "wallpaper" {
+            return self.clone();
+        }
+        let l = crate::theme::wallpaper_look();
+        Theme { glass: true, tint: format!("#{:06x}", l.tint), alpha: l.alpha, ..self.clone() }
+    }
+
     /// The add-on's format: "glass=1;tint=1c1c1e;alpha=0.45;...".
     fn encode(&self) -> String {
         let hex: String = self.tint.trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect();
@@ -229,7 +243,7 @@ pub fn apply() -> Result<(), String> {
     let f = flags(&o);
     if let Some(h) = tap_window() {
         if send(h, WM_TAP_VERSION, 0) == Some(build_id() as usize) {
-            send_theme(h, &o.theme);
+            send_theme(h, &o.theme.effective());
             send(h, WM_TAP_SET, f);
             tray_resync(h);
             return Ok(());
@@ -243,7 +257,7 @@ pub fn apply() -> Result<(), String> {
     if f == 0 && !o.own {
         return Ok(());
     }
-    inject(f, &o.theme)?;
+    inject(f, &o.theme.effective())?;
     // Explorer sometimes won't let a new copy in (seen after many loads in one
     // long-running Explorer). Wait a moment for this version to answer.
     for _ in 0..30 {
@@ -371,7 +385,9 @@ pub struct DockState {
 
 #[tauri::command]
 pub async fn dock_options() -> DockState {
-    DockState { options: options(), loaded: tap_window().is_some() }
+    let mut options = options();
+    options.theme = options.theme.effective();
+    DockState { options, loaded: tap_window().is_some() }
 }
 
 #[tauri::command]
@@ -379,6 +395,10 @@ pub async fn dock_set_options(app: tauri::AppHandle, options: Options) -> Result
     settings::set(KEY, serde_json::to_value(options).map_err(|e| e.to_string())?);
     crate::wdock::apply(&app)?;
     crate::wdock::retint();
+    if !crate::genie::enabled() {
+        crate::genie::uncalm_all(); // Windows' own minimize animation back
+    }
+    crate::taskbar::request_autohide();
     apply()
 }
 

@@ -2,7 +2,10 @@ mod clipboard;
 mod controls;
 mod dock;
 mod files;
+mod genie;
+mod glass;
 mod launcher;
+mod lively;
 mod media;
 mod notch;
 mod notes;
@@ -12,6 +15,7 @@ mod settings;
 mod shelf;
 mod startup;
 mod taskbar;
+mod theme;
 mod tools;
 mod tray;
 mod voice;
@@ -67,6 +71,7 @@ pub fn run() {
     if std::env::args().any(|a| a == "--restore-taskbar") {
         dock::clear();
         taskbar::restore();
+        taskbar::apply_autohide(false);
         return;
     }
     if already_running() {
@@ -77,9 +82,17 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             notch::notch_set_region,
             notch::notch_focus,
+            notch::notch_theme,
+            notch::notch_set_theme,
+            notch::notch_glass,
+            theme::theme_wall_pixels,
+            theme::theme_wallpaper_look,
             power::set_coffee,
             power::power_status,
             widgets::widgets_stats,
+            widgets::widgets_extra,
+            lively::lively_get,
+            lively::lively_set,
             wifi::wifi_networks,
             wifi::wifi_connect,
             wifi::wifi_disconnect,
@@ -106,6 +119,7 @@ pub fn run() {
             wdock::wdock_close,
             wdock::wdock_start,
             wdock::wdock_taskbar_pins,
+            wdock::wdock_slots,
             tray::notch_tray,
             tray::notch_tray_click,
             clipboard::clipboard_list,
@@ -155,6 +169,9 @@ pub fn run() {
             wallpaper::wall_set_options,
             wallpaper::wall_add,
             wallpaper::wall_open_folder,
+            wallpaper::wall_library,
+            wallpaper::wall_apply,
+            wallpaper::wall_restore_original,
             voice::voice_options,
             voice::voice_set_options,
             startup::startup_state,
@@ -168,6 +185,8 @@ pub fn run() {
             notch::create(app.handle())?;
             launcher::create(app.handle())?;
             files::init(app.handle());
+            plugins::init(app.handle());
+            lively::init(app.handle());
             watcher::start(app.handle().clone());
             wdock::init(app.handle());
             wallpaper::init(app.handle());

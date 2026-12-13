@@ -366,6 +366,136 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Starter plugins (Settings -> Launcher plugins lists them). Written once;
+/// a folder you delete or edit is left alone after that.
+const STARTERS: &[(&str, &str, Option<(&str, &str)>)] = &[
+    ("google", r#"{
+  "name": "Search Google",
+  "keyword": "g",
+  "description": "g <words>: searches Google. Example: g how to tie a tie",
+  "open": "https://www.google.com/search?q={query}"
+}
+"#, None),
+    ("wikipedia", r#"{
+  "name": "Wikipedia",
+  "keyword": "wiki",
+  "description": "wiki <topic>: opens Wikipedia. Example: wiki Nikola Tesla",
+  "open": "https://en.wikipedia.org/wiki/Special:Search?search={query}"
+}
+"#, None),
+    ("github", r#"{
+  "name": "Search GitHub",
+  "keyword": "gh",
+  "description": "gh <words>: searches GitHub. Example: gh tauri dock",
+  "open": "https://github.com/search?q={query}"
+}
+"#, None),
+    ("translate", r#"{
+  "name": "Translate",
+  "keyword": "tr",
+  "description": "tr <text>: Google Translate to English. Example: tr namaste",
+  "open": "https://translate.google.com/?sl=auto&tl=en&text={query}"
+}
+"#, None),
+    ("maps", r#"{
+  "name": "Google Maps",
+  "keyword": "map",
+  "description": "map <place>: finds a place. Example: map Bangalore airport",
+  "open": "https://www.google.com/maps/search/{query}"
+}
+"#, None),
+    ("my-ip", r#"{
+  "name": "My IP address",
+  "keyword": "ip",
+  "description": "ip: shows this PC's local network address in the notch",
+  "run": "powershell.exe",
+  "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "ip.ps1"],
+  "output": "notch"
+}
+"#, Some(("ip.ps1", "$a = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1\r\nif ($a) { \"IP: $($a.IPAddress) ($($a.InterfaceAlias))\" } else { 'Not connected' }\r\n"))),
+    ("dark-mode", r#"{
+  "name": "Dark / light mode",
+  "keyword": "dark",
+  "description": "dark: switches Windows between dark and light mode",
+  "run": "powershell.exe",
+  "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "toggle.ps1"],
+  "output": "notch"
+}
+"#, Some(("toggle.ps1", "$k = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'\r\n$light = if ((Get-ItemProperty $k).AppsUseLightTheme -eq 0) { 1 } else { 0 }\r\nSet-ItemProperty $k AppsUseLightTheme $light\r\nSet-ItemProperty $k SystemUsesLightTheme $light\r\nif ($light) { 'Light mode on' } else { 'Dark mode on' }\r\n"))),
+    ("lock", r#"{
+  "name": "Lock PC",
+  "keyword": "lock",
+  "description": "lock: locks the PC (like Win+L)",
+  "run": "rundll32.exe",
+  "args": ["user32.dll,LockWorkStation"]
+}
+"#, None),
+    ("sleep", r#"{
+  "name": "Sleep",
+  "keyword": "sleep",
+  "description": "sleep: puts the PC to sleep (press Enter twice)",
+  "run": "powershell.exe",
+  "args": ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"],
+  "confirm": true
+}
+"#, None),
+    ("empty-bin", r#"{
+  "name": "Empty Recycle Bin",
+  "keyword": "bin",
+  "description": "bin: deletes everything in the Recycle Bin for good (press Enter twice)",
+  "run": "powershell.exe",
+  "args": ["-NoProfile", "-Command", "Clear-RecycleBin -Force -ErrorAction SilentlyContinue; 'Recycle Bin emptied'"],
+  "output": "notch",
+  "confirm": true
+}
+"#, None),
+    ("kill-app", r#"{
+  "name": "Force-close an app",
+  "keyword": "kill",
+  "description": "kill <app>: force-closes it, unsaved work is lost (press Enter twice). Example: kill chrome",
+  "run": "powershell.exe",
+  "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "kill.ps1", "{query}"],
+  "output": "notch",
+  "confirm": true
+}
+"#, Some(("kill.ps1", "param([string]$name)\r\n$name = $name.Trim() -replace '\\.exe$', ''\r\nif (-not $name) { 'Type the app name, e.g. kill chrome'; exit }\r\n$p = Get-Process -Name $name -ErrorAction SilentlyContinue\r\nif (-not $p) { \"No app called $name is running\"; exit }\r\n$p | Stop-Process -Force\r\n\"Closed $name\"\r\n"))),
+];
+
+/// Settings key: starters already written (so deleted ones stay deleted).
+const STARTERS_KEY: &str = "starterPlugins";
+
+/// Startup: write the starter plugins once.
+pub fn init(app: &AppHandle) {
+    if crate::settings::load().get(STARTERS_KEY).is_some_and(|v| v.as_bool() == Some(true)) {
+        return;
+    }
+    let Ok(root) = root(app) else { return };
+    let fresh = !root.exists();
+    if fs::create_dir_all(&root).is_err() {
+        return;
+    }
+    if fresh {
+        let _ = fs::write(root.join("README.txt"), README.replace('\n', "\r\n"));
+        for (folder, json) in EXAMPLES {
+            let d = root.join(folder);
+            if !d.exists() && fs::create_dir_all(&d).is_ok() {
+                let _ = fs::write(d.join(MANIFEST), json);
+            }
+        }
+    }
+    for (folder, json, script) in STARTERS {
+        let d = root.join(folder);
+        if d.exists() || fs::create_dir_all(&d).is_err() {
+            continue;
+        }
+        let _ = fs::write(d.join(MANIFEST), json);
+        if let Some((name, body)) = script {
+            let _ = fs::write(d.join(name), body);
+        }
+    }
+    crate::settings::set(STARTERS_KEY, serde_json::Value::Bool(true));
+}
+
 /// Open the plugins folder in Explorer, creating it (with a README and
 /// examples) the first time.
 #[tauri::command]

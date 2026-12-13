@@ -54,6 +54,10 @@ interface DockOptions {
   enabled: boolean;
   /** Wisp's own dock (the Windows taskbar is hidden). */
   own: boolean;
+  /** Hide automatically (all three modes). */
+  autohide: boolean;
+  /** Wisp dock: genie minimize. */
+  genie: boolean;
   zoom: boolean;
   theme: DockTheme;
 }
@@ -127,6 +131,7 @@ export default function Settings() {
   const [hotkeyInput, setHotkeyInput] = useState("");
   const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
   const [dock, setDock] = useState<DockState | null>(null);
+  const [wallLook, setWallLook] = useState<{ glass: boolean; tint: string; alpha: number } | null>(null);
   const [dockBusy, setDockBusy] = useState(false);
   const [dockMsg, setDockMsg] = useState<string | null>(null);
   const [restartAsk, setRestartAsk] = useState(false);
@@ -146,6 +151,9 @@ export default function Settings() {
       if (!h.ok) setHotkeyMsg(`${h.label} is used by another app. Pick another one.`);
     });
     invoke<DockState>("dock_options").then(setDock);
+    invoke<{ tint: number; alpha: number }>("theme_wallpaper_look").then((l) =>
+      setWallLook({ glass: true, tint: `#${l.tint.toString(16).padStart(6, "0")}`, alpha: l.alpha }),
+    );
     invoke<StartupState>("startup_state").then(setStartup);
     invoke<VoiceState>("voice_options").then((v) => {
       setVoice(v);
@@ -175,7 +183,7 @@ export default function Settings() {
   async function updateDock(patch: Partial<DockOptions>) {
     if (!dock) return;
     clearTimeout(dockSave.current);
-    const next = { enabled: dock.enabled, own: dock.own, zoom: dock.zoom, theme: dock.theme, ...patch };
+    const next = { enabled: dock.enabled, own: dock.own, autohide: dock.autohide, genie: dock.genie, zoom: dock.zoom, theme: dock.theme, ...patch };
     setDockBusy(true);
     setDockMsg(null);
     try {
@@ -195,7 +203,7 @@ export default function Settings() {
     setDock(next);
     clearTimeout(dockSave.current);
     dockSave.current = setTimeout(() => {
-      invoke("dock_set_options", { options: { enabled: next.enabled, own: next.own, zoom: next.zoom, theme: next.theme } }).catch((e) =>
+      invoke("dock_set_options", { options: { enabled: next.enabled, own: next.own, autohide: next.autohide, genie: next.genie, zoom: next.zoom, theme: next.theme } }).catch((e) =>
         setDockMsg(String(e)),
       );
     }, DOCK_SAVE_MS);
@@ -373,6 +381,8 @@ export default function Settings() {
         <p className="st-muted small">Always pauses when the PC is locked or the display is off.</p>
       </section>
 
+      <NotchThemeCard wallLook={wallLook} />
+
       {dock && (
         <section className="st-card" aria-labelledby="dock-h">
           <h2 id="dock-h">Taskbar</h2>
@@ -401,6 +411,16 @@ export default function Settings() {
               );
             })}
           </div>
+          <label className="st-check">
+            <input type="checkbox" checked={dock.autohide} disabled={dockBusy} onChange={(e) => updateDock({ autohide: e.target.checked })} />
+            Hide automatically: {dock.own ? "the dock slides away and comes back when the mouse touches the bottom edge" : "Windows' own auto-hide (your setting comes back when this is off or Wisp quits)"}
+          </label>
+          {dock.own && (
+            <label className="st-check">
+              <input type="checkbox" checked={dock.genie} disabled={dockBusy} onChange={(e) => updateDock({ genie: e.target.checked })} />
+              Genie: minimized windows flow into their dock icon (Windows' own minimize animation is off for them while this is on)
+            </label>
+          )}
           {dock.own && (
             <p className="st-muted small">
               Tray icons, Wi-Fi, sound and the rest are in the notch (System tab). Click the Windows logo in the dock for Start, right-click an
@@ -419,6 +439,15 @@ export default function Settings() {
                   </button>
                 );
               })}
+              <button
+                role="radio"
+                aria-checked={dock.theme.preset === "wallpaper"}
+                className={`st-preset${dock.theme.preset === "wallpaper" ? " on" : ""}`}
+                onClick={() => setTheme({}, "wallpaper")}
+              >
+                <DockSwatch look={wallLook ?? dock.theme} />
+                <span>Match wallpaper</span>
+              </button>
               <button
                 role="radio"
                 aria-checked={dock.theme.preset === "custom"}
@@ -534,9 +563,10 @@ export default function Settings() {
       <section className="st-card" aria-labelledby="plugins-h">
         <h2 id="plugins-h">Launcher plugins</h2>
         <p className="st-muted">
-          Add your own launcher commands: one folder each in Documents\Wisp Plugins, with a plugin.json that opens a link or
-          runs a program. The folder starts with a README and three examples.
+          Extra commands for the launcher (<kbd>Alt+Space</kbd>): type the keyword, a space and your text. Each is a folder in
+          Documents\Wisp Plugins with a plugin.json; add your own or delete any you don't want.
         </p>
+        <PluginList />
         <div className="st-row tight">
           <button className="st-btn" onClick={() => invoke("plugins_open_folder")}>
             Open plugins folder
@@ -606,5 +636,121 @@ export default function Settings() {
         </section>
       )}
     </main>
+  );
+}
+
+interface NotchThemeOpts {
+  preset: string;
+  glass: boolean;
+  tint: string;
+  alpha: number;
+}
+
+/** Settings -> Notch: its own theme, separate from the taskbar's. */
+function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tint" | "alpha"> | null }) {
+  const [t, setT] = useState<NotchThemeOpts | null>(null);
+  const [lively, setLively] = useState(false);
+  const save = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    invoke<{ theme: NotchThemeOpts }>("notch_theme").then((s) => setT(s.theme));
+    invoke<boolean>("lively_get").then(setLively);
+  }, []);
+  if (!t) return null;
+  const set = (patch: Partial<NotchThemeOpts>, preset = "custom") => {
+    const next = { ...t, ...patch, preset };
+    setT(next);
+    clearTimeout(save.current);
+    save.current = setTimeout(() => invoke("notch_set_theme", { theme: next }), DOCK_SAVE_MS);
+  };
+  const presets = [{ id: "black", name: "Black", look: { glass: false, tint: "#000000", alpha: 1 } }, ...DOCK_PRESETS];
+  return (
+    <section className="st-card" aria-labelledby="notch-h">
+      <div className="st-row">
+        <div>
+          <h2 id="notch-h">Notch</h2>
+          <p className="st-muted">The floating island at the top. Its own theme, separate from the taskbar.</p>
+        </div>
+      </div>
+      <label className="st-check">
+        <input
+          type="checkbox"
+          checked={lively}
+          onChange={(e) => {
+            setLively(e.target.checked);
+            invoke("lively_set", { on: e.target.checked });
+          }}
+        />
+        Lively notch: volume and brightness bar, "Charging 78%" with a green sweep, headphones connected, a glow in the album's colour while
+        music plays, a springier opening, and a greeting when you unlock
+      </label>
+      <div className="st-presets" role="radiogroup" aria-label="Notch theme">
+        {presets.map((p) => {
+          const on = t.preset === p.id;
+          return (
+            <button key={p.id} role="radio" aria-checked={on} className={`st-preset${on ? " on" : ""}`} onClick={() => set(p.look, p.id)}>
+              <DockSwatch look={p.look} />
+              <span>{p.name}</span>
+            </button>
+          );
+        })}
+        <button role="radio" aria-checked={t.preset === "wallpaper"} className={`st-preset${t.preset === "wallpaper" ? " on" : ""}`} onClick={() => set({}, "wallpaper")}>
+          <DockSwatch look={wallLook ?? t} />
+          <span>Match wallpaper</span>
+        </button>
+        <button role="radio" aria-checked={t.preset === "custom"} className={`st-preset${t.preset === "custom" ? " on" : ""}`} onClick={() => set({})}>
+          <DockSwatch look={t} />
+          <span>Custom</span>
+        </button>
+      </div>
+      <fieldset className="st-dock" disabled={t.preset === "wallpaper"}>
+        <div className="st-field">
+          <label htmlFor="notch-tint">Colour</label>
+          <input id="notch-tint" type="color" className="st-color" value={t.tint} onChange={(e) => set({ tint: e.target.value })} />
+        </div>
+        <div className="st-field">
+          <label htmlFor="notch-alpha">{t.glass ? "Tint strength" : "Opacity"}</label>
+          <span className="st-range">
+            <input id="notch-alpha" type="range" min={0} max={100} value={Math.round(t.alpha * 100)} onChange={(e) => set({ alpha: Number(e.target.value) / 100 })} />
+            <output htmlFor="notch-alpha">{Math.round(t.alpha * 100)}%</output>
+          </span>
+        </div>
+        <label className="st-check">
+          <input type="checkbox" checked={t.glass} onChange={(e) => set({ glass: e.target.checked })} />
+          Glass: blur the wallpaper behind the notch
+        </label>
+      </fieldset>
+    </section>
+  );
+}
+
+interface PluginInfo {
+  id: string;
+  name: string;
+  keyword: string | null;
+  description: string | null;
+  confirm: boolean;
+  error: string | null;
+}
+
+/** What each launcher plugin does, read from its plugin.json. */
+function PluginList() {
+  const [list, setList] = useState<PluginInfo[] | null>(null);
+  useEffect(() => {
+    invoke<PluginInfo[]>("plugins_list").then(setList).catch(() => setList([]));
+  }, []);
+  if (!list?.length) return null;
+  const sorted = [...list].sort((a, b) => (a.keyword ?? "~").localeCompare(b.keyword ?? "~"));
+  return (
+    <ul className="st-plugins">
+      {sorted.map((p) => (
+        <li key={p.id}>
+          <kbd>{p.keyword ?? "—"}</kbd>
+          <span>
+            <b>{p.name}</b>
+            <span className="st-muted small">{p.error ? `Broken: ${p.error}` : p.description ?? ""}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

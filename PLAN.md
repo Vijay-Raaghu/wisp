@@ -287,6 +287,25 @@ User's list: bigger tabs, tray row redesign, Wi-Fi/Bluetooth lists inside the no
 
 **Idle with the Wisp dock:** Wisp 0.02-0.06 % CPU, 258 MB (9 processes, one more WebView than before); Explorer 0.10 %.
 
+### Round 3 list (2026-12-10)
+User's list, with answers:
+- [x] 1. Auto-hide switch in Settings -> Taskbar for all three modes: Windows taskbar (Windows' own auto-hide, user's value saved and put back), restyled taskbar (same), Wisp dock (slides down, comes back at the bottom edge).
+- [x] 2. Notch hides in every fullscreen case (video, game, F11 browser, slideshow).
+- [x] 3. Notch becomes a floating island (rounded pill with a gap below the screen top; the open panel floats too). Collapsed: "11:17 PM" (12-hour) left, green battery icon + "100%" right.
+- [x] 4. Wallpaper changer in the notch: thumbnails of everything in `Videos\Wisp Wallpapers` (pictures -> normal wallpaper, videos/GIFs -> live). Only that folder. Original wallpaper saved; one click back.
+- [x] 5. Starter launcher plugins (yt, g, wiki, gh, tr, map, ip, dark, lock, sleep, bin, kill), listed in Settings with what each does and an example.
+- [x] 6. Notch themes (same presets as the taskbar + Custom), with its own picker.
+- [x] 7. "Match wallpaper" theme choice in both pickers: colour from the wallpaper (one frame for live ones), dark/light by brightness.
+- [x] 8. Genie minimize into the Wisp dock (idea and approach from Muelle, MIT): snapshot + strips on composition; Windows' own minimize animation turned off per window while on, back on when off/quit. Switch in Settings. Wisp dock only.
+- [x] 9. Tray icon row in the System tab hidden behind a small button (tidy grid on tap).
+- [x] 10. Widgets: Storage (free space per drive), Temperature (GPU via NVIDIA if present; CPU only if the laptop reports a real value, else "not available"), Battery (time left / to full, health %, cycles).
+- [x] 11. Lively notch (one switch, all optional): live activities (timer, charging, Bluetooth connected), volume/brightness HUD in the island (hiding Windows' own popup = separate option, confirm first), music glow, charging sweep, notification peek (only if Windows grants access), hover stretch, unlock greeting.
+- Notes: notification peek isn't built: Windows only gives notification access to Store-packaged apps. Hiding Windows' own volume popup isn't built (would touch system UI; ask first). The genie uses 16 live-thumbnail strips (Muelle's curves; Muelle itself uses a snapshot + composition strips).
+- Fullscreen: a front window without a title bar covering its monitor, or Windows' exclusive-fullscreen / presentation state, re-checked on focus change and on the front app's resize (one hook on that process). Maximized windows overhang the screen when the taskbar is hidden but keep their caption, so they don't count.
+- Checked on screen: island pill (12-hour clock, battery), open panel with "Match wallpaper" glass, Walls tab thumbnails, Storage / Battery / Temperature widgets (NVIDIA GPU temp, thermal-zone CPU temp, health and cycles). Not checked on screen (the PC was locked for part of the session): auto-hide in all three modes, genie, lively HUD/charging/greeting, starter plugins, tray button, applying a wallpaper from the Walls tab.
+
+**Idle:** Wisp 0.07 % CPU, 248 MB (9 processes); Explorer 0.01 %.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

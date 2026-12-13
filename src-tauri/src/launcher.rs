@@ -464,6 +464,18 @@ unsafe fn bitmap_to_png(bmp: HBITMAP) -> Option<String> {
     }
 }
 
+/// A file's Windows thumbnail (pictures and videos show their content), as a
+/// PNG data URL, fitted in `px` x `px`. Call on an STA thread (`sta`).
+pub(crate) unsafe fn thumbnail(path: &str, px: i32) -> Option<String> {
+    unsafe {
+        let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+        let bmp = item.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK).ok()?;
+        let out = bitmap_to_png(bmp);
+        let _ = DeleteObject(bmp.into());
+        out
+    }
+}
+
 /// `big:<key>` asks for a sharper icon (the Wisp dock magnifies them).
 unsafe fn icon_for(key: &str) -> Option<String> {
     unsafe {

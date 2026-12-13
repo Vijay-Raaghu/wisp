@@ -37,6 +37,7 @@ export default function WidgetsTab({ active }: { active: boolean }) {
       <DateCard />
       <WeatherCard active={active} />
       <SystemCard active={active} />
+      <ExtraCards active={active} />
     </div>
   );
 }
@@ -265,5 +266,102 @@ function SystemCard({ active }: { active: boolean }) {
         </div>
       ))}
     </section>
+  );
+}
+
+// ---------- storage, battery, temperature ----------
+
+interface Drive {
+  letter: string;
+  label: string;
+  free: number;
+  total: number;
+}
+interface Extra {
+  drives: Drive[];
+  battery: {
+    percent: number | null;
+    charging: boolean;
+    minutesLeft: number | null;
+    minutesToFull: number | null;
+    health: number | null;
+    cycles: number | null;
+  };
+  temps: { gpu: number | null; gpuName: string | null; cpu: number | null };
+}
+
+const EXTRA_MS = 5000; // only while this tab is open
+const gb = (b: number) => (b >= 1e12 ? `${(b / 1e12).toFixed(1)} TB` : `${Math.round(b / 1e9)} GB`);
+const hm = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+const heat = (c: number) => (c >= 85 ? " hot" : c >= 70 ? " warm" : "");
+
+function ExtraCards({ active }: { active: boolean }) {
+  const [x, setX] = useState<Extra | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const load = () => invoke<Extra>("widgets_extra").then(setX).catch(() => {});
+    load();
+    const id = setInterval(load, EXTRA_MS);
+    return () => clearInterval(id);
+  }, [active]);
+  if (!x) return null;
+  const b = x.battery;
+  return (
+    <>
+      <section className="card wg-storage" aria-label="Storage">
+        <span className="card-title">Storage</span>
+        {x.drives.map((d) => {
+          const used = 1 - d.free / d.total;
+          return (
+            <div key={d.letter} className="wg-drive">
+              <span className="wg-drive-name">
+                {d.letter} <span className="wg-muted">{d.label}</span>
+              </span>
+              <span className={`wg-bar${used > 0.9 ? " full" : ""}`} role="meter" aria-valuenow={Math.round(used * 100)} aria-label={`${d.letter} used`}>
+                <i style={{ width: `${used * 100}%` }} />
+              </span>
+              <span className="wg-muted wg-small">
+                {gb(d.free)} free of {gb(d.total)}
+              </span>
+            </div>
+          );
+        })}
+      </section>
+      <section className="card wg-battery" aria-label="Battery">
+        <span className="card-title">Battery</span>
+        {b.percent === null ? (
+          <span className="wg-muted">No battery</span>
+        ) : (
+          <>
+            <span className="wg-big">{b.percent}%</span>
+            <span className="wg-small">
+              {b.charging
+                ? b.minutesToFull != null
+                  ? `Full in about ${hm(b.minutesToFull)}`
+                  : "Charging"
+                : b.minutesLeft != null
+                  ? `About ${hm(b.minutesLeft)} left`
+                  : "Plugged in"}
+            </span>
+            <span className="wg-muted wg-small">
+              {b.health != null ? `Health ${b.health}%` : "Health unknown"}
+              {b.cycles != null ? ` · ${b.cycles} cycles` : ""}
+            </span>
+          </>
+        )}
+      </section>
+      <section className="card wg-temps" aria-label="Temperature">
+        <span className="card-title">Temperature</span>
+        <div className="wg-temp-row">
+          <span>CPU</span>
+          {x.temps.cpu != null ? <b className={`wg-heat${heat(x.temps.cpu)}`}>{Math.round(x.temps.cpu)}°C</b> : <span className="wg-muted wg-small">not available</span>}
+        </div>
+        <div className="wg-temp-row">
+          <span>GPU</span>
+          {x.temps.gpu != null ? <b className={`wg-heat${heat(x.temps.gpu)}`}>{x.temps.gpu}°C</b> : <span className="wg-muted wg-small">not available</span>}
+        </div>
+        {x.temps.gpuName && <span className="wg-muted wg-small">{x.temps.gpuName}</span>}
+      </section>
+    </>
   );
 }

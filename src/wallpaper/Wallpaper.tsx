@@ -36,6 +36,51 @@ export default function Wallpaper() {
     };
   }, []);
 
+  // "Match wallpaper" themes: sample one small frame, once per wallpaper.
+  useEffect(() => {
+    if (!cfg) return;
+    let gone = false;
+    const sample = (src: CanvasImageSource) => {
+      if (gone) return;
+      try {
+        const c = document.createElement("canvas");
+        c.width = c.height = 24;
+        const ctx = c.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(src, 0, 0, 24, 24);
+        const d = ctx.getImageData(0, 0, 24, 24).data;
+        const rgb: number[] = [];
+        for (let i = 0; i < d.length; i += 4) rgb.push(d[i], d[i + 1], d[i + 2]);
+        invoke("theme_wall_pixels", { rgb });
+      } catch {
+        // the file couldn't be read back (cross-origin): keep the last colour
+      }
+    };
+    if (cfg.gif) {
+      const im = new Image();
+      im.crossOrigin = "anonymous";
+      im.onload = () => sample(im);
+      im.src = cfg.url;
+    } else {
+      const v = document.createElement("video");
+      v.crossOrigin = "anonymous";
+      v.muted = true;
+      v.preload = "auto";
+      v.onloadeddata = () => {
+        v.currentTime = Math.min(1, (v.duration || 2) / 2);
+      };
+      v.onseeked = () => {
+        sample(v);
+        v.removeAttribute("src");
+        v.load(); // let go of the decoder
+      };
+      v.src = cfg.url;
+    }
+    return () => {
+      gone = true;
+    };
+  }, [cfg]);
+
   // Play / pause the video.
   useEffect(() => {
     const v = video.current;
