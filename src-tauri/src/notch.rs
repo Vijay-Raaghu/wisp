@@ -42,6 +42,16 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
 
     let _ = APP.set(app.clone());
+    // Layered (fully opaque) so the collapsed island can let clicks through.
+    if let Ok(h) = win.hwnd() {
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            SetWindowLongW(h, GWL_EXSTYLE, (ex | WS_EX_LAYERED.0) as i32);
+            let _ = SetLayeredWindowAttributes(h, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+        }
+    }
+    hot_start();
     place(&win);
     set_region(&win, PILL_W, PILL_H)?;
     show(&win, true);
@@ -67,6 +77,7 @@ pub fn place(win: &WebviewWindow) {
     let _ = win.set_size(LogicalSize::new(WIN_W, WIN_H));
     let _ = win.set_position(PhysicalPosition::new(x, m.position().y));
     place_glass(win);
+    place_hot(m.position().x + m.size().width as i32 / 2, m.position().y, scale);
 }
 
 /// Show or hide without stealing focus from whatever app is active.
@@ -77,10 +88,17 @@ pub fn show(win: &WebviewWindow, visible: bool) {
         }
     }
     crate::glass::show(GLASS.load(Ordering::SeqCst), visible);
+    hot_show(visible && COLLAPSED.load(Ordering::SeqCst));
     let _ = win.emit("notch-visible", visible);
 }
 
 fn set_region(win: &WebviewWindow, w: f64, h: f64) -> tauri::Result<()> {
+    // Collapsed: the island lets clicks through to whatever is under it (a
+    // browser tab, a window's close button); the top-edge strip opens it.
+    let collapsed = w <= PILL_W + 0.5 && h <= PILL_H + 0.5;
+    COLLAPSED.store(collapsed, Ordering::SeqCst);
+    set_clickthrough(win, collapsed);
+    hot_show(collapsed && win.is_visible().unwrap_or(true));
     let scale = win.scale_factor()?;
     let total = (WIN_W * scale).round() as i32;
     let pw = (w.clamp(1.0, WIN_W) * scale).round() as i32;
@@ -253,4 +271,162 @@ pub fn notch_glass(window: WebviewWindow, open: bool) {
     if g != 0 {
         crate::glass::clip(g, glass_clip(&window, open, true));
     }
+}
+
+// ---------- click-through island + top-edge hot zone ----------
+
+static COLLAPSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static HOT: AtomicIsize = AtomicIsize::new(0);
+const HOT_W: f64 = PILL_W + 40.0; // a bit wider than the island
+const HOT_H: f64 = 3.0;
+
+fn set_clickthrough(win: &WebviewWindow, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_TRANSPARENT};
+    let Ok(h) = win.hwnd() else { return };
+    unsafe {
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        let next = if on { ex | WS_EX_TRANSPARENT.0 } else { ex & !WS_EX_TRANSPARENT.0 };
+        if next != ex {
+            SetWindowLongW(h, GWL_EXSTYLE, next as i32);
+        }
+    }
+}
+
+fn hot_show(visible: bool) {
+    let h = HOT.load(Ordering::SeqCst);
+    if h != 0 {
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW};
+            let flag = if visible { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+            let _ = SetWindowPos(windows::Win32::Foundation::HWND(h as _), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | flag);
+        }
+    }
+}
+
+fn place_hot(center_x: i32, top: i32, scale: f64) {
+    let h = HOT.load(Ordering::SeqCst);
+    if h != 0 {
+        let w = (HOT_W * scale).round() as i32;
+        let hh = (HOT_H * scale).round().max(2.0) as i32;
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
+            let _ = SetWindowPos(windows::Win32::Foundation::HWND(h as _), Some(HWND_TOPMOST), center_x - w / 2, top, w, hh, SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// The mouse (or a file being dragged) reached the top edge: open the notch.
+fn hot_hit() {
+    if COLLAPSED.load(Ordering::SeqCst) {
+        if let Some(app) = APP.get() {
+            let _ = app.emit_to(LABEL, "notch-hot", ());
+        }
+    }
+}
+
+#[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
+struct HotDrop;
+
+impl windows::Win32::System::Ole::IDropTarget_Impl for HotDrop_Impl {
+    fn DragEnter(
+        &self,
+        _data: windows::core::Ref<windows::Win32::System::Com::IDataObject>,
+        _keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+        _pt: &windows::Win32::Foundation::POINTL,
+        effect: *mut windows::Win32::System::Ole::DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        hot_hit(); // the notch opens; the drop itself lands on the notch
+        if let Some(e) = unsafe { effect.as_mut() } {
+            *e = windows::Win32::System::Ole::DROPEFFECT_NONE;
+        }
+        Ok(())
+    }
+    fn DragOver(
+        &self,
+        _keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+        _pt: &windows::Win32::Foundation::POINTL,
+        effect: *mut windows::Win32::System::Ole::DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        if let Some(e) = unsafe { effect.as_mut() } {
+            *e = windows::Win32::System::Ole::DROPEFFECT_NONE;
+        }
+        Ok(())
+    }
+    fn DragLeave(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn Drop(
+        &self,
+        _data: windows::core::Ref<windows::Win32::System::Com::IDataObject>,
+        _keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+        _pt: &windows::Win32::Foundation::POINTL,
+        effect: *mut windows::Win32::System::Ole::DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        if let Some(e) = unsafe { effect.as_mut() } {
+            *e = windows::Win32::System::Ole::DROPEFFECT_NONE;
+        }
+        Ok(())
+    }
+}
+
+unsafe extern "system" fn hot_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wp: windows::Win32::Foundation::WPARAM,
+    lp: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    match msg {
+        WM_MOUSEMOVE => {
+            hot_hit();
+            windows::Win32::Foundation::LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => windows::Win32::Foundation::LRESULT(MA_NOACTIVATE as isize),
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// A 3 px, almost invisible strip at the very top of the screen above the
+/// island. Fitts: flicking the mouse up always lands there.
+fn hot_start() {
+    std::thread::spawn(|| unsafe {
+        use windows::core::w;
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, IDropTarget};
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let _ = OleInitialize(None);
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let class = w!("WispNotchHot");
+        let wc = WNDCLASSW { lpfnWndProc: Some(hot_proc), hInstance: hinst.into(), lpszClassName: class, ..Default::default() };
+        RegisterClassW(&wc);
+        let Ok(hwnd) = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
+            class,
+            w!("Wisp notch edge"),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(hinst.into()),
+            None,
+        ) else {
+            return;
+        };
+        // Alpha 1: invisible, but still under the mouse (alpha 0 isn't).
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 1, LWA_ALPHA);
+        let target: IDropTarget = HotDrop.into();
+        let _ = RegisterDragDrop(hwnd, &target);
+        HOT.store(hwnd.0 as isize, Ordering::SeqCst);
+        // Top center of the primary monitor (place() keeps it there later).
+        let scale = windows::Win32::UI::HiDpi::GetDpiForSystem() as f64 / 96.0;
+        place_hot(GetSystemMetrics(SM_CXSCREEN) / 2, 0, scale);
+        hot_show(COLLAPSED.load(Ordering::SeqCst));
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            DispatchMessageW(&msg);
+        }
+    });
 }

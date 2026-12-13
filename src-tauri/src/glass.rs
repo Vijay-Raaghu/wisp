@@ -178,7 +178,14 @@ pub fn create(tint: u32) -> Option<isize> {
             return;
         };
         match build(hwnd, tint) {
-            Ok(g) => GLASS.with_borrow_mut(|slot| *slot = Some(g)),
+            Ok(g) => {
+                GLASS.with_borrow_mut(|slot| *slot = Some(g));
+                // Clicks go through to whatever is underneath (other apps' too:
+                // HTTRANSPARENT alone only passes them within this thread).
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as i32);
+                let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+            }
             Err(_) => {
                 let _ = DestroyWindow(hwnd);
                 let _ = tx.send(None);

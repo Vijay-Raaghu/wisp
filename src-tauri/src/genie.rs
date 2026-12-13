@@ -207,6 +207,8 @@ fn fly(id: isize, win: RECT, slot: RECT, out: bool) {
             loop {
                 let k = (start.elapsed().as_secs_f32() / DURATION.as_secs_f32()).min(1.0);
                 let t = if out { 1.0 - k } else { k };
+                // Only the area the strips cover takes clicks while it runs.
+                let (mut bl, mut bt, mut br, mut bb) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
                 for (i, &th) in thumbs.iter().enumerate() {
                     let src_top = size.cy * i as i32 / STRIPS as i32;
                     let src_bottom = size.cy * (i as i32 + 1) / STRIPS as i32;
@@ -221,8 +223,14 @@ fn fly(id: isize, win: RECT, slot: RECT, out: bool) {
                     };
                     if let Some(d) = target {
                         p.rcDestination = RECT { left: d.l.round() as i32, top: d.t.round() as i32, right: d.r.round() as i32, bottom: d.b.round().max(d.t.round() + 1.0) as i32 };
+                        let r = p.rcDestination;
+                        (bl, bt, br, bb) = (bl.min(r.left), bt.min(r.top), br.max(r.right), bb.max(r.bottom));
                     }
                     let _ = DwmUpdateThumbnailProperties(th, &p);
+                }
+                if bl < br {
+                    let rgn = windows::Win32::Graphics::Gdi::CreateRectRgn(bl, bt, br, bb);
+                    windows::Win32::Graphics::Gdi::SetWindowRgn(overlay, Some(rgn), false);
                 }
                 if out && k >= 1.0 {
                     // Full size again: the real window comes back under the strips.
