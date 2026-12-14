@@ -430,3 +430,23 @@ fn hot_start() {
         }
     });
 }
+
+// ---------- hide over maximized windows ----------
+
+const HIDE_MAX_KEY: &str = "notchHideMaximized";
+
+/// Settings -> Notch: step aside while a maximized window is in front (on by default).
+pub fn hide_over_maximized() -> bool {
+    crate::settings::load().get(HIDE_MAX_KEY).and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
+#[tauri::command]
+pub fn notch_hide_maximized() -> bool {
+    hide_over_maximized()
+}
+
+#[tauri::command]
+pub fn notch_set_hide_maximized(on: bool) {
+    crate::settings::set(HIDE_MAX_KEY, serde_json::Value::Bool(on));
+    crate::watcher::recheck_fullscreen();
+}

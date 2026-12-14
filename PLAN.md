@@ -314,6 +314,12 @@ User: a window's close button sometimes didn't work with Wisp running (a snapped
 - [x] Security: a strict Content Security Policy for every Wisp page (only Wisp's own scripts; images/media from Wisp, data: and the wallpapers folder; network only to Open-Meteo for weather). File commands were checked: notes, plugins and the wallpaper changer reject paths outside their folders.
 - Checked: hit-testing at the island = the window underneath, at the top edge = the strip; opens from the top edge, closes when the mouse leaves, dock and Walls tab still work, quits cleanly.
 
+### Fix: island over maximized windows, smooth genie (2026-12-15)
+User: the island stayed over a maximized browser's tabs; the genie looked like stacked copies of the window and lagged.
+- [x] Settings -> Notch -> "Hide while a maximized window is in front" (on by default): the island and its top-edge strip step aside, re-checked when focus moves and when the front app's window changes size.
+- [x] Genie rebuilt the way Muelle does it (MIT, credited): a live DWM thumbnail holds the window on screen for a moment, that rectangle is copied once (GDI), and the copy becomes one composition surface cut into 3-row strips whose position and size are compositor expressions of two keyframed values (bend, shift). Windows' compositor runs the whole flight; Wisp does nothing per frame. Restoring plays it back from a half-size copy, then shows the window. One thread owns it and sleeps between flights; the overlay is click-through.
+- Checked on screen: Notepad minimized from the dock flows into its icon along smooth curves (frames caught mid-flight), restores back out of it; a maximized Explorer hides the island and its strip, closing it brings them back.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

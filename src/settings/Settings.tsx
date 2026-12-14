@@ -650,10 +650,12 @@ interface NotchThemeOpts {
 function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tint" | "alpha"> | null }) {
   const [t, setT] = useState<NotchThemeOpts | null>(null);
   const [lively, setLively] = useState(false);
+  const [hideMax, setHideMax] = useState(true);
   const save = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     invoke<{ theme: NotchThemeOpts }>("notch_theme").then((s) => setT(s.theme));
     invoke<boolean>("lively_get").then(setLively);
+    invoke<boolean>("notch_hide_maximized").then(setHideMax);
   }, []);
   if (!t) return null;
   const set = (patch: Partial<NotchThemeOpts>, preset = "custom") => {
@@ -671,6 +673,17 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
           <p className="st-muted">The floating island at the top. Its own theme, separate from the taskbar.</p>
         </div>
       </div>
+      <label className="st-check">
+        <input
+          type="checkbox"
+          checked={hideMax}
+          onChange={(e) => {
+            setHideMax(e.target.checked);
+            invoke("notch_set_hide_maximized", { on: e.target.checked });
+          }}
+        />
+        Hide while a maximized window is in front (its tabs and buttons along the top stay free)
+      </label>
       <label className="st-check">
         <input
           type="checkbox"
