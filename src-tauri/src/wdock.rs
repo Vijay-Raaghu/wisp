@@ -137,6 +137,7 @@ fn start(app: &AppHandle) -> Result<(), String> {
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
+    crate::notch::no_caption(&win);
     set_region_px(&win, &[]);
     place(&win);
     glass_start();

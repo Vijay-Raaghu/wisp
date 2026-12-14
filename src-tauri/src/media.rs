@@ -166,13 +166,47 @@ fn read_art(props: &Props) -> Option<String> {
     if size == 0 || size > MAX_ART_BYTES {
         return None;
     }
-    let ct = stream.ContentType().map(|c| c.to_string()).unwrap_or_default();
     let reader = DataReader::CreateDataReader(&stream).ok()?;
-    reader.LoadAsync(size).ok()?.join().ok()?;
-    let mut buf = vec![0u8; size as usize];
+    let got = reader.LoadAsync(size).ok()?.join().ok()?;
+    if got == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; got as usize];
     reader.ReadBytes(&mut buf).ok()?;
-    let ct = if ct.starts_with("image/") { ct } else { "image/png".into() };
-    Some(format!("data:{ct};base64,{}", STANDARD.encode(buf)))
+    // Players hand over all sorts of images (some the WebView can't show, some
+    // cut short): decode natively and pass on a small PNG, or nothing.
+    let (w, h, rgba) = decode_art(&buf)?;
+    let png = crate::clipboard::encode_png(w, h, &rgba)?;
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(png)))
+}
+
+/// Any image format Windows can read -> RGBA, fitted in ART_PX x ART_PX.
+fn decode_art(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+    const ART_PX: u32 = 160;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = SHCreateMemStream(Some(bytes))?;
+        let dec = f.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let frame = dec.GetFrame(0).ok()?;
+        let (mut sw, mut sh) = (0u32, 0u32);
+        frame.GetSize(&mut sw, &mut sh).ok()?;
+        if sw == 0 || sh == 0 {
+            return None;
+        }
+        let k = (ART_PX as f64 / sw.max(sh) as f64).min(1.0);
+        let (w, h) = (((sw as f64 * k).round() as u32).max(1), ((sh as f64 * k).round() as u32).max(1));
+        let scaler = f.CreateBitmapScaler().ok()?;
+        scaler.Initialize(&frame, w, h, WICBitmapInterpolationModeFant).ok()?;
+        let conv = f.CreateFormatConverter().ok()?;
+        conv.Initialize(&scaler, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        conv.CopyPixels(std::ptr::null(), w * 4, &mut px).ok()?;
+        Some((w, h, px))
+    }
 }
 
 #[tauri::command]

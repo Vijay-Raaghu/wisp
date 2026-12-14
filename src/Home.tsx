@@ -70,7 +70,7 @@ function MediaCard({ media, active }: { media: Media | null; active: boolean }) 
       aria-label="Now playing"
       style={tint ? { ["--art" as string]: tint } : undefined}
     >
-      {media.art ? <img className="art" src={media.art} alt="" draggable={false} /> : <span className="art" />}
+      {media.art ? <img className="art" src={media.art} alt="" draggable={false} onError={(e) => (e.currentTarget.style.visibility = "hidden")} /> : <span className="art" />}
       <div className="media-main">
         <div className="media-text">
           <span className="media-title">{media.title}</span>

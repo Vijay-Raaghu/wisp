@@ -42,6 +42,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
 
     let _ = APP.set(app.clone());
+    no_caption(&win);
     // Layered (fully opaque) so the collapsed island can let clicks through.
     if let Ok(h) = win.hwnd() {
         unsafe {
@@ -449,4 +450,39 @@ pub fn notch_hide_maximized() -> bool {
 pub fn notch_set_hide_maximized(on: bool) {
     crate::settings::set(HIDE_MAX_KEY, serde_json::Value::Bool(on));
     crate::watcher::recheck_fullscreen();
+}
+
+// ---------- no stray title bar ----------
+
+/// Wisp's frameless windows keep a hidden caption style (Tauri needs it), and
+/// a window with a region loses its modern frame, so on activation Windows
+/// painted a plain "Wisp x" title bar over the notch. Never paint one.
+pub fn no_caption(win: &WebviewWindow) {
+    let w = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        if let Ok(h) = w.hwnd() {
+            unsafe {
+                let _ = windows::Win32::UI::Shell::SetWindowSubclass(h, Some(no_caption_proc), 0x5749_5350, 0);
+            }
+        }
+    });
+}
+
+unsafe extern "system" fn no_caption_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wp: windows::Win32::Foundation::WPARAM,
+    lp: windows::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::{LPARAM, LRESULT};
+    use windows::Win32::UI::Shell::DefSubclassProc;
+    use windows::Win32::UI::WindowsAndMessaging::{WM_NCACTIVATE, WM_NCPAINT};
+    match msg {
+        // lParam -1: change the active state without repainting the frame.
+        WM_NCACTIVATE => unsafe { DefSubclassProc(hwnd, msg, wp, LPARAM(-1)) },
+        WM_NCPAINT => LRESULT(0),
+        _ => unsafe { DefSubclassProc(hwnd, msg, wp, lp) },
+    }
 }
