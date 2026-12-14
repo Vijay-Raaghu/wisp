@@ -405,7 +405,7 @@ function Status({
     <div className={`status${glow ? " glow" : ""}${sweep ? " sweep" : ""}`} style={glow ? ({ "--glow": glow } as React.CSSProperties) : undefined}>
       <span className="pill-clock">{time}</span>
       <span className="status-left">
-        {media?.playing && media.art && <img className="pill-art" src={media.art} alt="" draggable={false} />}
+        {media?.playing && media.art && <img className="pill-art" src={media.art} alt="" draggable={false} onError={(e) => (e.currentTarget.style.display = "none")} />}
         {music && <span className="pill-track">{media!.title}</span>}
         {coffee && (
           <span className="coffee-dot" aria-label="Coffee on">

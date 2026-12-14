@@ -60,6 +60,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .visible(false)
         .build()?;
+    crate::notch::no_caption(&win);
     let w = win.clone();
     win.on_window_event(move |e| match e {
         // Clicking anywhere else closes it, but focus moving into the web view

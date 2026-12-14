@@ -320,6 +320,11 @@ User: the island stayed over a maximized browser's tabs; the genie looked like s
 - [x] Genie rebuilt the way Muelle does it (MIT, credited): a live DWM thumbnail holds the window on screen for a moment, that rectangle is copied once (GDI), and the copy becomes one composition surface cut into 3-row strips whose position and size are compositor expressions of two keyframed values (bend, shift). Windows' compositor runs the whole flight; Wisp does nothing per frame. Restoring plays it back from a half-size copy, then shows the window. One thread owns it and sleeps between flights; the overlay is click-through.
 - Checked on screen: Notepad minimized from the dock flows into its icon along smooth curves (frames caught mid-flight), restores back out of it; a maximized Explorer hides the island and its strip, closing it brings them back.
 
+### Fix: stray title bar, missing album art (2026-12-15)
+- [x] A plain "Wisp x" title bar appeared over the open notch after clicking into it: Tauri's frameless windows keep a hidden caption style, and a window with a region loses its DWM frame, so Windows painted a basic caption on activation. The notch, dock and launcher now never paint a frame (subclass: WM_NCACTIVATE without repaint, WM_NCPAINT ignored).
+- [x] Album art showed a broken image for some players: the thumbnail is now decoded natively (WIC, any format Windows reads), fitted to 160 px and passed on as PNG, or not at all; a failed image hides instead of showing the broken icon.
+- Checked on screen: clicked into the open notch (System, Home tabs): no title bar; album art shows for the playing song.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.
