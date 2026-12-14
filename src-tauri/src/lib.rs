@@ -85,6 +85,8 @@ pub fn run() {
             notch::notch_theme,
             notch::notch_set_theme,
             notch::notch_glass,
+            notch::notch_hide_maximized,
+            notch::notch_set_hide_maximized,
             theme::theme_wall_pixels,
             theme::theme_wallpaper_look,
             power::set_coffee,

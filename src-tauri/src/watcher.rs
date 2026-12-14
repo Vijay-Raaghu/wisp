@@ -219,13 +219,44 @@ fn check_fullscreen() {
     // non-fullscreen states; the window check below covers fullscreen apps.)
     let busy = unsafe { SHQueryUserNotificationState() }.is_ok_and(|q| q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE);
     let full = busy || unsafe { really_fullscreen() };
-    if FULL.swap(full, Ordering::SeqCst) == full {
-        return;
+    // The island also steps aside for a maximized window (Settings -> Notch),
+    // so tabs and buttons along the top edge are all the app's.
+    let hide_notch = full || (notch::hide_over_maximized() && unsafe { front_maximized() });
+    if FULL.swap(full, Ordering::SeqCst) != full {
+        crate::wdock::set_visible(!full);
     }
-    if let Some(win) = notch_window() {
-        notch::show(&win, !full);
+    if NOTCH_HIDDEN.swap(hide_notch, Ordering::SeqCst) != hide_notch {
+        if let Some(win) = notch_window() {
+            notch::show(&win, !hide_notch);
+        }
     }
-    crate::wdock::set_visible(!full);
+}
+
+static NOTCH_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Settings changed: check again now.
+pub fn recheck_fullscreen() {
+    if let Some(h) = hwnd() {
+        unsafe { SetTimer(Some(h), FS_TIMER, 10, None) };
+    }
+}
+
+/// The front window is maximized on the notch's (primary) monitor.
+unsafe fn front_maximized() -> bool {
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() || !IsZoomed(fg).as_bool() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == std::process::id() {
+            return false;
+        }
+        let primary = MonitorFromPoint(windows::Win32::Foundation::POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == primary
+    }
 }
 
 fn now_ms() -> u64 {

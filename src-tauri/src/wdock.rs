@@ -35,6 +35,11 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static RESERVED: AtomicBool = AtomicBool::new(false);
 static GLASS: AtomicIsize = AtomicIsize::new(0);
 
+/// The dock window (the genie flies just below it).
+pub fn hwnd() -> Option<HWND> {
+    APP.get()?.get_webview_window(LABEL)?.hwnd().ok()
+}
+
 pub fn enabled() -> bool {
     crate::dock::options().own
 }
@@ -261,7 +266,9 @@ pub struct DockWindows {
 #[tauri::command]
 pub fn wdock_windows() -> DockWindows {
     let windows = crate::launcher::launcher_windows();
-    crate::genie::calm(&windows.iter().map(|w| w.hwnd as isize).collect::<Vec<_>>());
+    let ids: Vec<isize> = windows.iter().map(|w| w.hwnd as isize).collect();
+    crate::genie::calm(&ids);
+    crate::genie::prune(&ids);
     DockWindows { windows, active: crate::watcher::prev_foreground() as i64 }
 }
 
