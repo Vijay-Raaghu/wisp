@@ -164,11 +164,13 @@ pub struct NotchTheme {
     pub glass: bool,
     pub tint: String,
     pub alpha: f64,
+    /// Extra blur on the glass, 0..1.
+    pub blur: f64,
 }
 
 impl Default for NotchTheme {
     fn default() -> Self {
-        NotchTheme { preset: "black".into(), glass: false, tint: "#000000".into(), alpha: 1.0 }
+        NotchTheme { preset: "black".into(), glass: false, tint: "#000000".into(), alpha: 1.0, blur: 0.0 }
     }
 }
 
@@ -182,8 +184,9 @@ fn effective(t: &NotchTheme) -> NotchTheme {
     if t.preset != "wallpaper" {
         return t.clone();
     }
+    // The wallpaper gives the colour; the strength and blur stay the user's.
     let l = crate::theme::wallpaper_look();
-    NotchTheme { preset: t.preset.clone(), glass: true, tint: format!("#{:06x}", l.tint), alpha: (l.alpha + 0.2).min(1.0) }
+    NotchTheme { glass: true, tint: format!("#{:06x}", l.tint), ..t.clone() }
 }
 
 fn is_light(t: &NotchTheme) -> bool {
@@ -227,12 +230,13 @@ pub fn retheme() {
     let g = GLASS.load(Ordering::SeqCst);
     if t.glass {
         if g == 0 {
-            if let Some(h) = crate::glass::create(glass_argb(&t)) {
+            if let Some(h) = crate::glass::create(glass_argb(&t), t.blur) {
                 GLASS.store(h, Ordering::SeqCst);
                 place_glass(&win);
             }
         } else {
             crate::glass::tint(g, glass_argb(&t));
+            crate::glass::blur(g, t.blur);
         }
     } else {
         crate::glass::destroy(GLASS.swap(0, Ordering::SeqCst));
