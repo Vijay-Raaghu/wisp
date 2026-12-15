@@ -21,6 +21,9 @@ use windows_numerics::Vector2;
 
 const WM_GLASS_CLIP: u32 = WM_APP + 1;
 const WM_GLASS_TINT: u32 = WM_APP + 2;
+const WM_GLASS_BLUR: u32 = WM_APP + 3;
+/// Settings' blur slider (0..1) -> extra Gaussian blur, px of standard deviation.
+const MAX_EXTRA_BLUR: f32 = 24.0;
 
 /// The visible part of the glass, in physical px inside its window.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +54,89 @@ struct Glass {
     _target: windows::UI::Composition::Desktop::DesktopWindowTarget,
     tint: windows::UI::Composition::CompositionColorBrush,
     shape: windows::UI::Composition::CompositionRoundedRectangleGeometry,
+    /// The backdrop with extra blur on top (None if effects aren't available).
+    blurred: Option<windows::UI::Composition::CompositionEffectBrush>,
+}
+
+// ---------- extra blur: Direct2D's Gaussian blur over the host backdrop ----------
+
+/// CLSID_D2D1GaussianBlur
+const GAUSSIAN_BLUR: windows::core::GUID = windows::core::GUID::from_u128(0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5);
+
+/// The effect description the compositor asks for (what Win2D's
+/// GaussianBlurEffect provides in C#): Direct2D's blur on one source, with
+/// its amount exposed as the animatable property "Blur.BlurAmount".
+#[windows::core::implement(
+    windows::Graphics::Effects::IGraphicsEffect,
+    windows::Graphics::Effects::IGraphicsEffectSource,
+    windows::Win32::System::WinRT::Graphics::Direct2D::IGraphicsEffectD2D1Interop
+)]
+struct BlurEffect {
+    amount: f32,
+    source: windows::Graphics::Effects::IGraphicsEffectSource,
+}
+
+impl windows::Graphics::Effects::IGraphicsEffect_Impl for BlurEffect_Impl {
+    fn Name(&self) -> windows::core::Result<windows::core::HSTRING> {
+        Ok("Blur".into())
+    }
+    fn SetName(&self, _name: &windows::core::HSTRING) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+impl windows::Graphics::Effects::IGraphicsEffectSource_Impl for BlurEffect_Impl {}
+
+impl windows::Win32::System::WinRT::Graphics::Direct2D::IGraphicsEffectD2D1Interop_Impl for BlurEffect_Impl {
+    fn GetEffectId(&self) -> windows::core::Result<windows::core::GUID> {
+        Ok(GAUSSIAN_BLUR)
+    }
+    fn GetNamedPropertyMapping(
+        &self,
+        name: &windows::core::PCWSTR,
+        index: *mut u32,
+        mapping: *mut windows::Win32::System::WinRT::Graphics::Direct2D::GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    ) -> windows::core::Result<()> {
+        if unsafe { name.to_string() }.unwrap_or_default() != "BlurAmount" {
+            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+        }
+        unsafe {
+            *index = 0; // D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION
+            *mapping = windows::Win32::System::WinRT::Graphics::Direct2D::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
+        }
+        Ok(())
+    }
+    fn GetPropertyCount(&self) -> windows::core::Result<u32> {
+        Ok(3)
+    }
+    fn GetProperty(&self, index: u32) -> windows::core::Result<windows::Foundation::IPropertyValue> {
+        use windows::core::Interface;
+        use windows::Foundation::PropertyValue;
+        match index {
+            0 => PropertyValue::CreateSingle(self.amount)?.cast(),
+            1 => PropertyValue::CreateUInt32(1)?.cast(), // optimization: balanced
+            _ => PropertyValue::CreateUInt32(1)?.cast(), // border: hard (no dark edges)
+        }
+    }
+    fn GetSource(&self, _index: u32) -> windows::core::Result<windows::Graphics::Effects::IGraphicsEffectSource> {
+        Ok(self.source.clone())
+    }
+    fn GetSourceCount(&self) -> windows::core::Result<u32> {
+        Ok(1)
+    }
+}
+
+/// The host backdrop through the extra blur.
+fn blurred_backdrop(c: &windows::UI::Composition::Compositor, amount: f32) -> windows::core::Result<windows::UI::Composition::CompositionEffectBrush> {
+    use windows::core::Interface;
+    use windows_collections::IIterable;
+    use windows::UI::Composition::CompositionEffectSourceParameter;
+    let source: windows::Graphics::Effects::IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&"backdrop".into())?.cast()?;
+    let effect: windows::Graphics::Effects::IGraphicsEffect = BlurEffect { amount, source }.into();
+    let animatable: IIterable<windows::core::HSTRING> = vec![windows::core::HSTRING::from("Blur.BlurAmount")].into();
+    let brush = c.CreateEffectFactoryWithProperties(&effect, &animatable)?.CreateBrush()?;
+    brush.SetSourceParameter(&"backdrop".into(), &c.CreateHostBackdropBrush()?)?;
+    Ok(brush)
 }
 
 thread_local! {
@@ -61,7 +147,7 @@ fn color(c: u32) -> windows::UI::Color {
     windows::UI::Color { A: (c >> 24) as u8, R: (c >> 16) as u8, G: (c >> 8) as u8, B: c as u8 }
 }
 
-unsafe fn build(hwnd: HWND, tint: u32) -> windows::core::Result<Glass> {
+unsafe fn build(hwnd: HWND, tint: u32, blur: f32) -> windows::core::Result<Glass> {
     use windows::core::Interface;
     use windows::UI::Composition::Compositor;
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND};
@@ -75,19 +161,23 @@ unsafe fn build(hwnd: HWND, tint: u32) -> windows::core::Result<Glass> {
         let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, true)?;
         let root = compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        let blur = compositor.CreateSpriteVisual()?;
-        blur.SetBrush(&compositor.CreateHostBackdropBrush()?)?;
-        blur.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        let backdrop = compositor.CreateSpriteVisual()?;
+        let blurred = blurred_backdrop(&compositor, blur.clamp(0.0, 1.0) * MAX_EXTRA_BLUR).ok();
+        match &blurred {
+            Some(b) => backdrop.SetBrush(b)?,
+            None => backdrop.SetBrush(&compositor.CreateHostBackdropBrush()?)?,
+        }
+        backdrop.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         let tint = compositor.CreateColorBrushWithColor(color(tint))?;
         let veil = compositor.CreateSpriteVisual()?;
         veil.SetBrush(&tint)?;
         veil.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        root.Children()?.InsertAtTop(&blur)?;
+        root.Children()?.InsertAtTop(&backdrop)?;
         root.Children()?.InsertAtTop(&veil)?;
         let shape = compositor.CreateRoundedRectangleGeometry()?;
         root.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
         target.SetRoot(&root)?;
-        Ok(Glass { compositor, _target: target, tint, shape })
+        Ok(Glass { compositor, _target: target, tint, shape, blurred })
     }
 }
 
@@ -128,6 +218,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             GLASS.with_borrow(|g| g.as_ref().map(|g| g.tint.SetColor(color(wp.0 as u32))));
             LRESULT(0)
         }
+        WM_GLASS_BLUR => {
+            let amount = (wp.0 as f32 / 1000.0).clamp(0.0, 1.0) * MAX_EXTRA_BLUR;
+            GLASS.with_borrow(|g| {
+                g.as_ref()
+                    .and_then(|g| g.blurred.as_ref())
+                    .map(|b| b.Properties().and_then(|p| p.InsertScalar(&"Blur.BlurAmount".into(), amount)))
+            });
+            LRESULT(0)
+        }
         WM_DESTROY => {
             GLASS.with_borrow_mut(|g| *g = None);
             unsafe { PostQuitMessage(0) };
@@ -139,7 +238,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 /// Make a glass window (hidden). Returns its handle, or None if composition
 /// isn't available.
-pub fn create(tint: u32) -> Option<isize> {
+pub fn create(tint: u32, blur: f64) -> Option<isize> {
     let (tx, rx) = channel();
     std::thread::spawn(move || unsafe {
         use windows::Win32::System::WinRT::{
@@ -177,7 +276,7 @@ pub fn create(tint: u32) -> Option<isize> {
             let _ = tx.send(None);
             return;
         };
-        match build(hwnd, tint) {
+        match build(hwnd, tint, blur as f32) {
             Ok(g) => {
                 GLASS.with_borrow_mut(|slot| *slot = Some(g));
                 // Clicks go through to whatever is underneath (other apps' too:
@@ -237,6 +336,15 @@ pub fn tint(h: isize, argb: u32) {
     if h != 0 {
         unsafe {
             let _ = PostMessageW(Some(HWND(h as _)), WM_GLASS_TINT, WPARAM(argb as usize), LPARAM(0));
+        }
+    }
+}
+
+/// Extra blur, 0..1 (Settings' slider).
+pub fn blur(h: isize, amount: f64) {
+    if h != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(h as _)), WM_GLASS_BLUR, WPARAM((amount.clamp(0.0, 1.0) * 1000.0) as usize), LPARAM(0));
         }
     }
 }

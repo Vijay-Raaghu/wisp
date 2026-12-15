@@ -213,7 +213,7 @@ fn glass_argb() -> u32 {
 
 fn glass_start() {
     if GLASS.load(Ordering::SeqCst) == 0 {
-        if let Some(h) = crate::glass::create(glass_argb()) {
+        if let Some(h) = crate::glass::create(glass_argb(), crate::dock::options().theme.blur) {
             GLASS.store(h, Ordering::SeqCst);
         }
     }
@@ -251,6 +251,7 @@ pub fn wdock_set_glass(window: WebviewWindow, rect: [f64; 4], radius: f64) {
 /// Theme changed in Settings (or the wallpaper's colour): retint the glass.
 pub fn retint() {
     crate::glass::tint(GLASS.load(Ordering::SeqCst), glass_argb());
+    crate::glass::blur(GLASS.load(Ordering::SeqCst), crate::dock::options().theme.blur);
     if let Some(app) = APP.get() {
         let _ = app.emit_to(LABEL, "wdock-theme", ());
     }

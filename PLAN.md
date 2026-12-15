@@ -325,6 +325,11 @@ User: the island stayed over a maximized browser's tabs; the genie looked like s
 - [x] Album art showed a broken image for some players: the thumbnail is now decoded natively (WIC, any format Windows reads), fitted to 160 px and passed on as PNG, or not at all; a failed image hides instead of showing the broken icon.
 - Checked on screen: clicked into the open notch (System, Home tabs): no title bar; album art shows for the playing song.
 
+### Blur slider for glass themes (2026-12-15)
+- [x] Settings -> Notch and Taskbar (Wisp dock) get a **Blur** slider: Windows' own backdrop blur is fixed, so the slider adds Direct2D's Gaussian blur on top of it (0-24 px), through a composition effect brush (Wisp describes the effect to the compositor itself, like Win2D's GaussianBlurEffect). Changing it updates live.
+- [x] "Match wallpaper" keeps the wallpaper's colour but now uses your tint strength and blur; moving those sliders no longer switches the theme to Custom.
+- Checked: the effect is accepted by Windows on this PC and the glass renders with it; sliders save and apply. The difference is hard to see over a plain part of the wallpaper.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

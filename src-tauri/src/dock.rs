@@ -96,6 +96,8 @@ pub struct Theme {
     /// Tray and clock inside one long bar instead of sliding in at the corner.
     pub tray_dock: bool,
     pub bounce: bool,
+    /// Extra blur on the Wisp dock's glass, 0..1.
+    pub blur: f64,
 }
 
 impl Default for Theme {
@@ -112,6 +114,7 @@ impl Default for Theme {
             tray: true,
             tray_dock: false,
             bounce: true,
+            blur: 0.0,
         }
     }
 }
@@ -122,8 +125,9 @@ impl Theme {
         if self.preset != "wallpaper" {
             return self.clone();
         }
+        // The wallpaper gives the colour; the strength stays the user's.
         let l = crate::theme::wallpaper_look();
-        Theme { glass: true, tint: format!("#{:06x}", l.tint), alpha: l.alpha, ..self.clone() }
+        Theme { glass: true, tint: format!("#{:06x}", l.tint), ..self.clone() }
     }
 
     /// The add-on's format: "glass=1;tint=1c1c1e;alpha=0.45;...".

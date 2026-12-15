@@ -48,6 +48,8 @@ interface DockTheme {
   tray: boolean;
   trayDock: boolean;
   bounce: boolean;
+  /** Extra blur on the Wisp dock's glass, 0..1. */
+  blur: number;
 }
 interface DockOptions {
   /** Restyled Windows taskbar. */
@@ -199,6 +201,8 @@ export default function Settings() {
   /** Theme edits show on the taskbar right away; saving waits for a short pause (sliders). */
   function setTheme(patch: Partial<DockTheme>, preset = "custom") {
     if (!dock) return;
+    // Strength and blur sliders keep "Match wallpaper"; only a colour leaves it.
+    if (preset === "custom" && dock.theme.preset === "wallpaper" && !("tint" in patch)) preset = "wallpaper";
     const next = { ...dock, theme: { ...dock.theme, ...patch, preset } };
     setDock(next);
     clearTimeout(dockSave.current);
@@ -443,7 +447,7 @@ export default function Settings() {
                 role="radio"
                 aria-checked={dock.theme.preset === "wallpaper"}
                 className={`st-preset${dock.theme.preset === "wallpaper" ? " on" : ""}`}
-                onClick={() => setTheme({}, "wallpaper")}
+                onClick={() => setTheme({ glass: true, alpha: Math.min(dock.theme.alpha, 0.6) }, "wallpaper")}
               >
                 <DockSwatch look={wallLook ?? dock.theme} />
                 <span>Match wallpaper</span>
@@ -475,6 +479,13 @@ export default function Settings() {
               <span className="st-range">
                 <input id="dock-radius" type="range" min={0} max={22} value={dock.theme.radius} onChange={(e) => setTheme({ radius: Number(e.target.value) })} />
                 <output htmlFor="dock-radius">{dock.theme.radius} px</output>
+              </span>
+            </div>
+            <div className="st-field">
+              <label htmlFor="dock-blur">Blur</label>
+              <span className="st-range">
+                <input id="dock-blur" type="range" min={0} max={100} value={Math.round((dock.theme.blur ?? 0) * 100)} disabled={!dock.own || !dock.theme.glass} onChange={(e) => setTheme({ blur: Number(e.target.value) / 100 })} />
+                <output htmlFor="dock-blur">{dock.own && dock.theme.glass ? `${Math.round((dock.theme.blur ?? 0) * 100)}%` : "Wisp dock + glass"}</output>
               </span>
             </div>
             <div className="st-field">
@@ -640,6 +651,7 @@ export default function Settings() {
 }
 
 interface NotchThemeOpts {
+  blur: number;
   preset: string;
   glass: boolean;
   tint: string;
@@ -659,6 +671,8 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
   }, []);
   if (!t) return null;
   const set = (patch: Partial<NotchThemeOpts>, preset = "custom") => {
+    // Strength and blur sliders keep "Match wallpaper"; only a colour leaves it.
+    if (preset === "custom" && t.preset === "wallpaper" && !("tint" in patch)) preset = "wallpaper";
     const next = { ...t, ...patch, preset };
     setT(next);
     clearTimeout(save.current);
@@ -706,7 +720,7 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
             </button>
           );
         })}
-        <button role="radio" aria-checked={t.preset === "wallpaper"} className={`st-preset${t.preset === "wallpaper" ? " on" : ""}`} onClick={() => set({}, "wallpaper")}>
+        <button role="radio" aria-checked={t.preset === "wallpaper"} className={`st-preset${t.preset === "wallpaper" ? " on" : ""}`} onClick={() => set({ glass: true, alpha: Math.min(t.alpha, 0.65) }, "wallpaper")}>
           <DockSwatch look={wallLook ?? t} />
           <span>Match wallpaper</span>
         </button>
@@ -715,10 +729,14 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
           <span>Custom</span>
         </button>
       </div>
-      <fieldset className="st-dock" disabled={t.preset === "wallpaper"}>
+      <fieldset className="st-dock">
         <div className="st-field">
           <label htmlFor="notch-tint">Colour</label>
-          <input id="notch-tint" type="color" className="st-color" value={t.tint} onChange={(e) => set({ tint: e.target.value })} />
+          {t.preset === "wallpaper" ? (
+            <span className="st-muted small">From your wallpaper</span>
+          ) : (
+            <input id="notch-tint" type="color" className="st-color" value={t.tint} onChange={(e) => set({ tint: e.target.value })} />
+          )}
         </div>
         <div className="st-field">
           <label htmlFor="notch-alpha">{t.glass ? "Tint strength" : "Opacity"}</label>
@@ -727,8 +745,15 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
             <output htmlFor="notch-alpha">{Math.round(t.alpha * 100)}%</output>
           </span>
         </div>
+        <div className="st-field">
+          <label htmlFor="notch-blur">Blur</label>
+          <span className="st-range">
+            <input id="notch-blur" type="range" min={0} max={100} value={Math.round((t.blur ?? 0) * 100)} disabled={!t.glass} onChange={(e) => set({ blur: Number(e.target.value) / 100 })} />
+            <output htmlFor="notch-blur">{t.glass ? `${Math.round((t.blur ?? 0) * 100)}%` : "Glass off"}</output>
+          </span>
+        </div>
         <label className="st-check">
-          <input type="checkbox" checked={t.glass} onChange={(e) => set({ glass: e.target.checked })} />
+          <input type="checkbox" checked={t.glass || t.preset === "wallpaper"} disabled={t.preset === "wallpaper"} onChange={(e) => set({ glass: e.target.checked })} />
           Glass: blur the wallpaper behind the notch
         </label>
       </fieldset>
