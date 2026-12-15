@@ -271,7 +271,7 @@ User: move the whole tray bar and Windows' quick settings panel into the notch, 
 - [x] Quick settings like Windows: Wi-Fi and Bluetooth split tiles (toggle + arrow to the network list / Bluetooth settings, with the network and connected device names), Hotspot (tethering API), Airplane mode (all radios off, the ones that were on back on), Energy saver / Night light / Focus (no public switch: open Windows' page; Energy saver shows its real state), power mode; brightness and volume sliders; battery, mic and Settings in the footer.
 - [x] Settings -> Tray and clock -> "Only in the notch (System tab)" hides the bottom tray.
 - Add-on attach: an Explorer that has been running many hours can refuse a new watcher even after the old copy steps down (E_UNEXPECTED); the old copy is now left in place (dock keeps working) and Wisp shows "Restart Explorer to update the dock".
-- Checked on screen: tray icons in the notch, right-click on an app's icon opened its real menu (Wisp's), tiles show Wi-Fi "aaa", Bluetooth device "...A55", Performance. Not working: Explorer's own Bluetooth tray icon ignores relayed clicks (the Bluetooth tile covers it). Hotspot and Airplane mode not toggled in testing (would drop the connection).
+- Checked on screen: tray icons in the notch, right-click on an app's icon opened its real menu (Wisp's), tiles show the connected Wi-Fi network, Bluetooth device and power mode. Not working: Explorer's own Bluetooth tray icon ignores relayed clicks (the Bluetooth tile covers it). Hotspot and Airplane mode not toggled in testing (would drop the connection).
 
 **Idle:** see the measurement in the commit (the System tab only reads when open; the hook only sees tray messages).
 

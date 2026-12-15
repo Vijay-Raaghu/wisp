@@ -1,8 +1,10 @@
 [package]
 name = "wisp"
 version = "0.1.0"
-description = "Wisp: notch, launcher and live wallpaper for Windows"
-authors = ["you"]
+description = "Wisp: notch, launcher, live wallpaper and dock for Windows"
+authors = ["Vijay-Raaghu"]
+license = "MIT"
+repository = "https://github.com/Vijay-Raaghu/wisp"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
