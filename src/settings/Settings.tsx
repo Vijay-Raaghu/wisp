@@ -49,6 +49,7 @@ interface DockTheme {
   search: boolean;
   tray: boolean;
   trayDock: boolean;
+  sections: boolean;
   bounce: boolean;
   /** Extra blur on the Wisp dock's glass, 0..1. */
   blur: number;
@@ -206,7 +207,10 @@ export default function Settings() {
   function setTheme(patch: Partial<DockTheme>, preset = "custom") {
     if (!dock) return;
     // Strength and blur sliders keep "Match wallpaper"; only a colour leaves it.
-    if (preset === "custom" && dock.theme.preset === "wallpaper" && !("tint" in patch)) preset = "wallpaper";
+    if (preset === "custom" && dock.theme.preset === "wallpaper" && !("tint" in patch)) {
+      if (patch.glass === false) patch = { ...patch, tint: wallLook?.tint ?? dock.theme.tint }; // it's always glass
+      else preset = "wallpaper";
+    }
     const next = { ...dock, theme: { ...dock.theme, ...patch, preset } };
     setDock(next);
     clearTimeout(dockSave.current);
@@ -466,7 +470,7 @@ export default function Settings() {
                 role="radio"
                 aria-checked={dock.theme.preset === "custom"}
                 className={`st-preset${dock.theme.preset === "custom" ? " on" : ""}`}
-                onClick={() => setTheme({})}
+                onClick={() => setTheme(dock.theme.preset === "wallpaper" ? { tint: wallLook?.tint ?? dock.theme.tint } : {})}
               >
                 <DockSwatch look={dock.theme} />
                 <span>Custom</span>
@@ -531,9 +535,10 @@ export default function Settings() {
               <label htmlFor="dock-tray">Tray and clock</label>
               <select
                 id="dock-tray"
-                value={!dock.theme.tray ? "hidden" : dock.theme.trayDock ? "dock" : "corner"}
-                onChange={(e) => setTheme({ tray: e.target.value !== "hidden", trayDock: e.target.value === "dock" })}
+                value={!dock.theme.tray ? "hidden" : dock.theme.trayDock ? "dock" : dock.theme.sections ? "sections" : "corner"}
+                onChange={(e) => setTheme({ tray: e.target.value !== "hidden", trayDock: e.target.value === "dock", sections: e.target.value === "sections" })}
               >
+                <option value="sections">In their own glass sections</option>
                 <option value="corner">Slide in at the bottom-right corner</option>
                 <option value="dock">Inside the dock (one long bar)</option>
                 <option value="hidden">Only in the notch (System tab)</option>
@@ -687,7 +692,10 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
   if (!t) return null;
   const set = (patch: Partial<NotchThemeOpts>, preset = "custom") => {
     // Strength and blur sliders keep "Match wallpaper"; only a colour leaves it.
-    if (preset === "custom" && t.preset === "wallpaper" && !("tint" in patch)) preset = "wallpaper";
+    if (preset === "custom" && t.preset === "wallpaper" && !("tint" in patch)) {
+      if (patch.glass === false) patch = { ...patch, tint: wallLook?.tint ?? t.tint }; // it's always glass
+      else preset = "wallpaper";
+    }
     const next = { ...t, ...patch, preset };
     setT(next);
     clearTimeout(save.current);
@@ -750,7 +758,7 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
           <DockSwatch look={wallLook ?? t} />
           <span>Match wallpaper</span>
         </button>
-        <button role="radio" aria-checked={t.preset === "custom"} className={`st-preset${t.preset === "custom" ? " on" : ""}`} onClick={() => set({})}>
+        <button role="radio" aria-checked={t.preset === "custom"} className={`st-preset${t.preset === "custom" ? " on" : ""}`} onClick={() => set(t.preset === "wallpaper" ? { tint: wallLook?.tint ?? t.tint } : {})}>
           <DockSwatch look={t} />
           <span>Custom</span>
         </button>
@@ -779,7 +787,7 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
           </span>
         </div>
         <label className="st-check">
-          <input type="checkbox" checked={t.glass || t.preset === "wallpaper"} disabled={t.preset === "wallpaper"} onChange={(e) => set({ glass: e.target.checked })} />
+          <input type="checkbox" checked={t.glass} onChange={(e) => set({ glass: e.target.checked })} />
           Glass: blur the wallpaper behind the notch
         </label>
       </fieldset>
