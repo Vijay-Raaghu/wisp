@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { calc, convert, quick, score, SETTINGS, type Quick } from "./search";
 import { Clip, Cup, FileIcon, Folder, Note, Pin, Puzzle, Reset } from "../icons";
+import { expand, loadSnippets, SNAPS } from "../snippets";
 import "./launcher.css";
 
 interface AppEntry {
@@ -305,6 +306,39 @@ export default function Launcher() {
       }
       for (const a of quick(q)) out.push(quickItem(a));
       if (!empty) out.push(...pluginItems(q, boost));
+      if (q.trim().length >= 2) {
+        for (const s of loadSnippets()) {
+          const r = score(q, s.name);
+          if (r === null) continue;
+          const key = `snip:${s.name}`;
+          out.push({
+            key,
+            title: s.name,
+            subtitle: s.text.replace(/\s+/g, " ").slice(0, 80),
+            badge: "Snippet",
+            glyph: <Clip size={16} />,
+            rank: r + 80 + boost(key),
+            hint: "↵ Paste",
+            run: () => invoke("launcher_paste", { text: expand(s.text) }),
+          });
+        }
+      }
+      if (q.trim().length >= 3) {
+        for (const s of SNAPS) {
+          const r = Math.max(score(q, s.name) ?? -1, /^(snap|win)/i.test(q.trim()) ? (score(q, s.words) ?? -1) - 100 : -1);
+          if (r < 400) continue; // only clear matches
+          const key = `snap:${s.name}`;
+          out.push({
+            key,
+            title: s.name,
+            subtitle: "Moves the window you were in",
+            badge: "Window",
+            glyph: <span className="glyph">◧</span>,
+            rank: r - 30 + boost(key),
+            run: () => invoke("launcher_snap", { area: s.area }).catch((e) => flash(String(e))),
+          });
+        }
+      }
       if (!empty) {
         const s = Math.max(score(q, "Wisp settings") ?? -1, score(q, "Live wallpaper") ?? -1, score(q, "preferences") ?? -1);
         if (s >= 0) {

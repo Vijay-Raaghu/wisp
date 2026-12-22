@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { COLLAPSED, EXPANDED, reducedMotion, setRegion, takeFocus } from "./notch";
+import { COLLAPSED, cursorAt, EXPANDED, reducedMotion, setRegion, takeFocus } from "./notch";
 import { format, remainingOf, useTimer, type Timer } from "./timer";
 import { BatteryIcon, Clip, Cup, Grid, Home as HomeIcon, Note, Picture, Pipette, Sliders, Speaker, SpeakerOff, Sun, Tray } from "./icons";
 import { useNotchTheme } from "./useNotchTheme";
 import WallsTab from "./WallsTab";
 import { useArtColor } from "./useArtColor";
+import { autoCheck, checkUpdate } from "./updates";
 import { useClock } from "./useClock";
 import Home from "./Home";
 import ControlsTab from "./ControlsTab";
@@ -24,6 +25,10 @@ const DRAG_LEAVE_DELAY = 500; // a file drag that leaves gets longer to come bac
 const TOAST_MS = 2500;
 const HUD_MS = 1600;
 const HOT_CLOSE_DELAY = 1200; // opened from the top edge but never entered
+interface InUse {
+  mic: string[];
+  camera: string[];
+}
 interface Hud {
   kind: "volume" | "brightness";
   value: number;
@@ -36,17 +41,21 @@ interface Power {
   charging: boolean;
 }
 
-/** Battery level and charger state; Rust sends "power-status" when either changes. */
-function usePower() {
+/** Battery level and charger state. Rust sends "power-status" on every change;
+ *  it's also read again with the clock (each minute), so it can never stay
+ *  wrong if Windows skips an event. */
+function usePower(now: Date) {
   const [power, setPower] = useState<Power | null>(null);
+  const load = () => invoke<Power>("power_status").then(setPower).catch(() => {});
   useEffect(() => {
-    const load = () => invoke<Power>("power_status").then(setPower).catch(() => {});
-    load();
     const un = listen("power-status", load);
     return () => {
       un.then((f) => f());
     };
   }, []);
+  useEffect(() => {
+    load();
+  }, [now]);
   return power;
 }
 
@@ -92,8 +101,10 @@ export default function App() {
   const timer = useTimer(visible);
   const media = useMedia();
   const shelf = useShelf();
-  const power = usePower();
   const now = useClock();
+  const power = usePower(now);
+  const [inUse, setInUse] = useState<InUse>({ mic: [], camera: [] }); // apps using the mic / camera now
+  const [away, setAway] = useState(false); // stepped aside for a maximized / fullscreen window
   const look = useNotchTheme();
   // Lively notch (Settings -> Notch): HUD, activities, glow, greeting.
   const [lively, setLively] = useState(false);
@@ -107,6 +118,27 @@ export default function App() {
     const un = listen<boolean>("lively-changed", (e) => setLively(e.payload));
     return () => {
       un.then((f) => f());
+    };
+  }, []);
+  useEffect(() => {
+    invoke<InUse>("privacy_get").then(setInUse).catch(() => {});
+    const un = listen<InUse>("privacy", (e) => setInUse(e.payload));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+  // Only if turned on in Settings: look for a new version once a day.
+  useEffect(() => {
+    const look = () =>
+      autoCheck() &&
+      checkUpdate()
+        .then((u) => u && setToast(`Wisp ${u.version} is out`))
+        .catch(() => {});
+    const first = setTimeout(look, 60_000);
+    const daily = setInterval(look, 86_400_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(daily);
     };
   }, []);
   // Charger plugged in: "Charging 78%" and a green sweep across the island.
@@ -130,6 +162,8 @@ export default function App() {
 
   useEffect(() => {
     const un = listen<boolean>("notch-visible", (e) => setVisible(e.payload));
+    invoke<boolean>("notch_away").then(setAway).catch(() => {});
+    const unAway = listen<boolean>("notch-away", (e) => setAway(e.payload));
     // The collapsed island lets clicks through; touching the top edge opens it.
     // If the mouse never comes down into the panel, it closes again.
     const unHot = listen("notch-hot", () => {
@@ -223,6 +257,7 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => {
       unHot.then((f) => f());
+      unAway.then((f) => f());
       un.then((f) => f());
       unDrop.then((f) => f());
       unPick.then((f) => f());
@@ -235,6 +270,25 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // While open, check where the mouse really is: the page can miss it leaving,
+  // which left the notch stuck open. Runs only while it's open.
+  useEffect(() => {
+    if (!open) return;
+    let gone = 0;
+    const id = setInterval(async () => {
+      const c = await cursorAt();
+      if (!c) return;
+      const over = c.x >= 0 && c.x <= EXPANDED.w && c.y >= -1 && c.y <= EXPANDED.h;
+      gone = over || typing() || draggingIn.current || draggingOut.current ? 0 : gone + 1;
+      if (gone >= 3) {
+        hovering.current = false;
+        collapse(0);
+      }
+    }, 300);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   async function expand() {
     hovering.current = true;
@@ -295,7 +349,7 @@ export default function App() {
 
   return (
     <div
-      className={`notch${open ? " open" : ""}${look.light ? " light" : ""}${look.glass ? " glass" : ""}${lively ? " lively" : ""}`}
+      className={`notch${open ? " open" : away ? " away" : ""}${look.light ? " light" : ""}${look.glass ? " glass" : ""}${lively ? " lively" : ""}`}
       style={{ background: look.bg }}
       onMouseEnter={expand}
       onMouseLeave={onLeave}
@@ -334,6 +388,7 @@ export default function App() {
           hud={hud}
           glow={glow}
           sweep={sweep}
+          inUse={inUse}
         />
         <span />
       </div>
@@ -364,7 +419,9 @@ function Status({
   hud,
   glow,
   sweep,
+  inUse,
 }: {
+  inUse: InUse;
   hud: Hud | null;
   glow: string | null;
   sweep: boolean;
@@ -404,6 +461,12 @@ function Status({
   return (
     <div className={`status${glow ? " glow" : ""}${sweep ? " sweep" : ""}`} style={glow ? ({ "--glow": glow } as React.CSSProperties) : undefined}>
       <span className="pill-clock">{time}</span>
+      {(inUse.camera.length > 0 || inUse.mic.length > 0) && (
+        <span className="in-use">
+          {inUse.camera.length > 0 && <i className="cam" role="img" aria-label={`Camera in use by ${inUse.camera.join(", ")}`} />}
+          {inUse.mic.length > 0 && <i className="mic" role="img" aria-label={`Microphone in use by ${inUse.mic.join(", ")}`} />}
+        </span>
+      )}
       <span className="status-left">
         {media?.playing && media.art && <img className="pill-art" src={media.art} alt="" draggable={false} onError={(e) => (e.currentTarget.style.display = "none")} />}
         {music && <span className="pill-track">{media!.title}</span>}

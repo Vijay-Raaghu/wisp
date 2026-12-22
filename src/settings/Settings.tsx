@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Folder, Plus } from "../icons";
+import AboutCard from "./About";
+import SnippetsCard from "./Snippets";
 import "./settings.css";
 
 interface Options {
@@ -60,6 +62,8 @@ interface DockOptions {
   autohide: boolean;
   /** Wisp dock: genie minimize. */
   genie: boolean;
+  /** Wisp dock: live window previews. */
+  previews: boolean;
   zoom: boolean;
   theme: DockTheme;
 }
@@ -185,7 +189,7 @@ export default function Settings() {
   async function updateDock(patch: Partial<DockOptions>) {
     if (!dock) return;
     clearTimeout(dockSave.current);
-    const next = { enabled: dock.enabled, own: dock.own, autohide: dock.autohide, genie: dock.genie, zoom: dock.zoom, theme: dock.theme, ...patch };
+    const next = { enabled: dock.enabled, own: dock.own, autohide: dock.autohide, genie: dock.genie, previews: dock.previews, zoom: dock.zoom, theme: dock.theme, ...patch };
     setDockBusy(true);
     setDockMsg(null);
     try {
@@ -207,7 +211,7 @@ export default function Settings() {
     setDock(next);
     clearTimeout(dockSave.current);
     dockSave.current = setTimeout(() => {
-      invoke("dock_set_options", { options: { enabled: next.enabled, own: next.own, autohide: next.autohide, genie: next.genie, zoom: next.zoom, theme: next.theme } }).catch((e) =>
+      invoke("dock_set_options", { options: { enabled: next.enabled, own: next.own, autohide: next.autohide, genie: next.genie, previews: next.previews, zoom: next.zoom, theme: next.theme } }).catch((e) =>
         setDockMsg(String(e)),
       );
     }, DOCK_SAVE_MS);
@@ -426,6 +430,12 @@ export default function Settings() {
             </label>
           )}
           {dock.own && (
+            <label className="st-check">
+              <input type="checkbox" checked={dock.previews} disabled={dockBusy} onChange={(e) => updateDock({ previews: e.target.checked })} />
+              Window previews: rest on an icon to see its windows live
+            </label>
+          )}
+          {dock.own && (
             <p className="st-muted small">
               Tray icons, Wi-Fi, sound and the rest are in the notch (System tab). Click the Windows logo in the dock for Start, right-click an
               icon to pin or close. Picking another option, quitting Wisp or uninstalling brings the taskbar back.
@@ -585,6 +595,8 @@ export default function Settings() {
         </div>
       </section>
 
+      <SnippetsCard />
+
       {voice && (
         <section className="st-card" aria-labelledby="voice-h">
           <div className="st-row">
@@ -646,6 +658,7 @@ export default function Settings() {
           {voiceMsg && <p className="st-muted small">{voiceMsg}</p>}
         </section>
       )}
+      <AboutCard />
     </main>
   );
 }
@@ -663,11 +676,13 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
   const [t, setT] = useState<NotchThemeOpts | null>(null);
   const [lively, setLively] = useState(false);
   const [hideMax, setHideMax] = useState(true);
+  const [dots, setDots] = useState(true);
   const save = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     invoke<{ theme: NotchThemeOpts }>("notch_theme").then((s) => setT(s.theme));
     invoke<boolean>("lively_get").then(setLively);
     invoke<boolean>("notch_hide_maximized").then(setHideMax);
+    invoke<boolean>("privacy_enabled").then(setDots);
   }, []);
   if (!t) return null;
   const set = (patch: Partial<NotchThemeOpts>, preset = "custom") => {
@@ -696,7 +711,18 @@ function NotchThemeCard({ wallLook }: { wallLook: Pick<DockTheme, "glass" | "tin
             invoke("notch_set_hide_maximized", { on: e.target.checked });
           }}
         />
-        Hide while a maximized window is in front (its tabs and buttons along the top stay free)
+        Step aside for maximized windows, and ones whose close button it would cover. Rest the mouse on the top edge to slide it back in
+      </label>
+      <label className="st-check">
+        <input
+          type="checkbox"
+          checked={dots}
+          onChange={(e) => {
+            setDots(e.target.checked);
+            invoke("privacy_set", { on: e.target.checked });
+          }}
+        />
+        Show a dot while an app uses the camera (green) or microphone (orange)
       </label>
       <label className="st-check">
         <input

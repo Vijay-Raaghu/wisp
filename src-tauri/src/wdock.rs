@@ -28,7 +28,7 @@ use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_BOTTOM, ABM_QUERYPOS, ABM_S
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const LABEL: &str = "wdock";
-const WIN_H: f64 = 210.0; // the dock plus room above it for magnified icons, menus and previews
+const WIN_H: f64 = 300.0; // the dock plus room above it for magnified icons, menus and previews
 const STRIP_H: f64 = 74.0; // reserved at the bottom: maximized windows stop above the dock
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -110,7 +110,14 @@ pub fn set_visible(visible: bool) {
         if let Ok(h) = w.hwnd() {
             unsafe {
                 let _ = ShowWindow(h, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-                crate::glass::show(GLASS.load(Ordering::SeqCst), visible);
+                if !visible {
+                    crate::glass::show(GLASS.load(Ordering::SeqCst), false);
+                }
+            }
+            if visible {
+                // The page puts the glass where the dock is now (it may be
+                // tucked away, so just showing the old spot would be wrong).
+                let _ = w.emit("wdock-placed", ());
             }
         }
     }
@@ -390,3 +397,51 @@ unsafe fn shortcut_target(lnk: &std::path::Path) -> Option<String> {
     }
 }
 
+// ---------- live window previews (DWM thumbnails) ----------
+
+static THUMBS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+
+/// Live pictures of windows in the given slots (logical px inside the dock
+/// window). DWM draws them and keeps them live, so they cost Wisp nothing per
+/// frame. Replaces the ones shown before.
+#[tauri::command]
+pub fn wdock_preview_show(window: WebviewWindow, slots: Vec<(i64, [f64; 4])>) {
+    use windows::Win32::Graphics::Dwm::*;
+    wdock_preview_hide();
+    let Ok(dest) = window.hwnd() else { return };
+    let s = window.scale_factor().unwrap_or(1.0);
+    let mut thumbs = THUMBS.lock().unwrap();
+    for (h, rect) in slots {
+        unsafe {
+            let Ok(id) = DwmRegisterThumbnail(dest, HWND(h as *mut _)) else { continue };
+            thumbs.push(id);
+            let [x, y, w, hgt] = rect.map(|v| (v * s).round() as i32);
+            let src = DwmQueryThumbnailSourceSize(id).unwrap_or_default();
+            if src.cx <= 0 || src.cy <= 0 {
+                continue;
+            }
+            // Fitted, centered, never enlarged.
+            let k = (w as f64 / src.cx as f64).min(hgt as f64 / src.cy as f64).min(1.0);
+            let (tw, th) = ((src.cx as f64 * k) as i32, (src.cy as f64 * k) as i32);
+            let (tx, ty) = (x + (w - tw) / 2, y + (hgt - th) / 2);
+            let props = DWM_THUMBNAIL_PROPERTIES {
+                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+                rcDestination: RECT { left: tx, top: ty, right: tx + tw, bottom: ty + th },
+                opacity: 255,
+                fVisible: true.into(),
+                fSourceClientAreaOnly: false.into(),
+                ..Default::default()
+            };
+            let _ = DwmUpdateThumbnailProperties(id, &props);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn wdock_preview_hide() {
+    for id in THUMBS.lock().unwrap().drain(..) {
+        unsafe {
+            let _ = windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail(id);
+        }
+    }
+}

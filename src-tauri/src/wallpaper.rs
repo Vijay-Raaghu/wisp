@@ -207,6 +207,75 @@ fn start(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The player window is still there, inside the desktop, directly under the
+/// icons and the size of the screen.
+fn in_place(win: &WebviewWindow) -> bool {
+    unsafe {
+        let Ok(hwnd) = win.hwnd() else { return false };
+        if !IsWindow(Some(hwnd)).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let Ok(parent) = GetParent(hwnd) else { return false };
+        let mut buf = [0u16; 32];
+        let n = GetClassNameW(parent, &mut buf) as usize;
+        if !matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Progman" | "WorkerW") {
+            return false;
+        }
+        // Another visible layer above ours (the shell adds one when it fades
+        // its own wallpaper) would cover it. The icon layer is expected there.
+        let mut above = GetWindow(hwnd, GW_HWNDPREV).ok();
+        while let Some(h) = above.filter(|h| !h.is_invalid()) {
+            let n = GetClassNameW(h, &mut buf) as usize;
+            if String::from_utf16_lossy(&buf[..n]) == "WorkerW" && IsWindowVisible(h).as_bool() {
+                return false;
+            }
+            above = GetWindow(h, GW_HWNDPREV).ok();
+        }
+        let (m, mut r) = (primary_rect(), RECT::default());
+        GetWindowRect(hwnd, &mut r).is_ok() && r == m
+    }
+}
+
+/// Put the live wallpaper back if the desktop lost it: Explorer restarted
+/// (which destroys everything inside the desktop, our player included), the
+/// shell rebuilt its layers, or the screen size changed. Cheap when all is
+/// well; called on those events only, never on a timer.
+pub fn ensure() {
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::SeqCst;
+    let Some(app) = APP.get() else { return };
+    if !opts().lock().unwrap().enabled {
+        return;
+    }
+    if app.get_webview_window(LABEL).is_some_and(|w| in_place(&w)) || BUSY.swap(true, SeqCst) {
+        return;
+    }
+    // Off this thread: a fresh Explorer needs a few seconds to build its desktop.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for _ in 0..15 {
+            if !opts().lock().unwrap().enabled || current_file().is_none() {
+                break;
+            }
+            let ok = match app.get_webview_window(LABEL) {
+                Some(w) if in_place(&w) => true,
+                Some(w) if w.hwnd().is_ok_and(|h| unsafe { IsWindow(Some(h)).as_bool() }) => attach(&w).is_ok() && in_place(&w),
+                Some(w) => {
+                    let _ = w.destroy(); // died with the old desktop
+                    false
+                }
+                None => start(&app).is_ok(),
+            };
+            if ok {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        BUSY.store(false, SeqCst);
+        let _ = app.emit("wall-status", ());
+    });
+}
+
 /// One click back to the normal wallpaper.
 pub fn stop(app: &AppHandle) {
     crate::watcher::wallpaper_hooks(false);

@@ -4,7 +4,7 @@
 //! click-through. The frontend widens the region before it expands and shrinks
 //! it after it collapses.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,13 @@ const PILL_H: f64 = 38.0; // 32 px island + the 6 px gap above it
 static APP: OnceLock<AppHandle> = OnceLock::new();
 /// Glass behind the notch (glass.rs), only while a glass theme is picked.
 static GLASS: AtomicIsize = AtomicIsize::new(0);
-static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static OPEN: AtomicBool = AtomicBool::new(false);
+/// Stepped aside for a maximized or fullscreen window...
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// ...with the top edge still able to bring it back...
+static EDGE: AtomicBool = AtomicBool::new(true);
+/// ...and right now it is back, until it closes again.
+static PEEK: AtomicBool = AtomicBool::new(false);
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
@@ -55,7 +61,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     hot_start();
     place(&win);
     set_region(&win, PILL_W, PILL_H)?;
-    show(&win, true);
+    apply_visibility(&win);
     retheme();
 
     let w = win.clone();
@@ -81,16 +87,93 @@ pub fn place(win: &WebviewWindow) {
     place_hot(m.position().x + m.size().width as i32 / 2, m.position().y, scale);
 }
 
-/// Show or hide without stealing focus from whatever app is active.
-pub fn show(win: &WebviewWindow, visible: bool) {
+fn visible_now() -> bool {
+    !HIDDEN.load(Ordering::SeqCst) || PEEK.load(Ordering::SeqCst)
+}
+
+/// Show or hide the window, its glass and the top-edge strip to match the
+/// state above, without stealing focus from whatever app is active.
+fn apply_visibility(win: &WebviewWindow) {
+    let visible = visible_now();
+    // A hidden page goes to sleep and takes about a second to draw again, too
+    // slow for sliding in at the edge. So it stays shown with an empty region
+    // (nothing drawn, nothing to click) and is only really hidden where the
+    // edge can't bring it back: exclusive-fullscreen games.
+    let awake = visible || EDGE.load(Ordering::SeqCst);
     if let Ok(hwnd) = win.hwnd() {
         unsafe {
-            let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            if !visible {
+                SetWindowRgn(hwnd, Some(CreateRectRgn(0, 0, 0, 0)), true);
+            }
+            let _ = ShowWindow(hwnd, if awake { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+        if visible && COLLAPSED.load(Ordering::SeqCst) {
+            let _ = region(win, PILL_W, PILL_H);
         }
     }
     crate::glass::show(GLASS.load(Ordering::SeqCst), visible);
-    hot_show(visible && COLLAPSED.load(Ordering::SeqCst));
+    hot_update();
     let _ = win.emit("notch-visible", visible);
+}
+
+/// The watcher: a maximized or fullscreen window came to the front (`hidden`)
+/// or left. `edge`: resting the mouse on the top edge may slide it back in.
+pub fn set_hidden(win: &WebviewWindow, hidden: bool, edge: bool) {
+    let edge_changed = EDGE.swap(edge, Ordering::SeqCst) != edge;
+    if HIDDEN.swap(hidden, Ordering::SeqCst) == hidden {
+        if hidden && edge_changed {
+            apply_visibility(win);
+        } else {
+            hot_update();
+        }
+        return;
+    }
+    if hidden {
+        // In use right now: it leaves when it closes, not mid-click.
+        PEEK.store(!COLLAPSED.load(Ordering::SeqCst), Ordering::SeqCst);
+        let _ = win.emit("notch-away", true);
+        glass_follow(win);
+        hot_later(HIDE_TIMER, SLIDE_MS); // after it has slid out
+    } else {
+        PEEK.store(false, Ordering::SeqCst);
+        apply_visibility(win);
+        let _ = win.emit("notch-away", false);
+        glass_follow(win);
+    }
+}
+
+/// The page asks when it loads (it may have missed the event).
+#[tauri::command]
+pub fn notch_away() -> bool {
+    HIDDEN.load(Ordering::SeqCst)
+}
+
+/// The island on screen, physical px (left, top, right, bottom).
+/// Worked out from the edge strip above it, without asking the main thread.
+pub fn island_rect() -> Option<(i32, i32, i32, i32)> {
+    let h = HOT.load(Ordering::SeqCst);
+    let mut r = windows::Win32::Foundation::RECT::default();
+    if h == 0 || unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(windows::Win32::Foundation::HWND(h as _), &mut r) }.is_err() {
+        return None;
+    }
+    let s = (r.right - r.left) as f64 / HOT_W;
+    let (c, half) = ((r.left + r.right) / 2, (PILL_W * s / 2.0) as i32);
+    Some((c - half, r.top, c + half, r.top + (PILL_H * s) as i32))
+}
+
+/// Where the mouse is, in this window's logical px, and whether the window
+/// has focus. The dock and the open notch check this while they're out:
+/// the page's own mouse-leave events can go missing when a window changes
+/// shape under the mouse, which left them stuck open.
+#[tauri::command]
+pub fn cursor_at(window: WebviewWindow) -> Option<(f64, f64, bool)> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+    let s = window.scale_factor().ok()?;
+    let o = window.outer_position().ok()?;
+    let mut p = windows::Win32::Foundation::POINT::default();
+    unsafe { GetCursorPos(&mut p).ok()? };
+    let front = window.hwnd().is_ok_and(|h| h == unsafe { GetForegroundWindow() });
+    Some(((p.x - o.x) as f64 / s, (p.y - o.y) as f64 / s, front))
 }
 
 fn set_region(win: &WebviewWindow, w: f64, h: f64) -> tauri::Result<()> {
@@ -99,7 +182,20 @@ fn set_region(win: &WebviewWindow, w: f64, h: f64) -> tauri::Result<()> {
     let collapsed = w <= PILL_W + 0.5 && h <= PILL_H + 0.5;
     COLLAPSED.store(collapsed, Ordering::SeqCst);
     set_clickthrough(win, collapsed);
-    hot_show(collapsed && win.is_visible().unwrap_or(true));
+    if collapsed && PEEK.swap(false, Ordering::SeqCst) {
+        apply_visibility(win); // slid back out: gone until next time
+    } else {
+        hot_update();
+    }
+    if collapsed && !visible_now() {
+        return Ok(());
+    }
+    region(win, w, h)
+}
+
+/// The part of the window that's drawn and clickable: `w` x `h` logical px,
+/// top center.
+fn region(win: &WebviewWindow, w: f64, h: f64) -> tauri::Result<()> {
     let scale = win.scale_factor()?;
     let total = (WIN_W * scale).round() as i32;
     let pw = (w.clamp(1.0, WIN_W) * scale).round() as i32;
@@ -132,7 +228,7 @@ pub fn notch_focus(window: WebviewWindow, take: bool) {
 /// Make the notch vanish instantly (empty region, no hide animation) so the
 /// picker / snip capture doesn't include it; `false` restores the pill.
 pub fn vanish(win: &WebviewWindow, gone: bool) {
-    crate::glass::show(GLASS.load(Ordering::SeqCst), !gone);
+    crate::glass::show(GLASS.load(Ordering::SeqCst), !gone && visible_now());
     if !gone {
         let _ = set_region(win, PILL_W, PILL_H);
         return;
@@ -203,7 +299,13 @@ fn glass_argb(t: &NotchTheme) -> u32 {
 /// (matches the CSS clip-path in App.css, with the same curves).
 fn glass_clip(win: &WebviewWindow, open: bool, animate: bool) -> crate::glass::Clip {
     let s = win.scale_factor().unwrap_or(1.0) as f32;
-    let (x, y, w, h, r) = if open { (10.0, 6.0, 480.0, 280.0, 24.0) } else { (145.0, 6.0, 210.0, 32.0, 16.0) };
+    let (x, y, w, h, r) = if open {
+        (10.0, 6.0, 480.0, 280.0, 24.0)
+    } else if HIDDEN.load(Ordering::SeqCst) {
+        (145.0, -34.0, 210.0, 32.0, 16.0) // above the screen (CSS: .notch.away)
+    } else {
+        (145.0, 6.0, 210.0, 32.0, 16.0)
+    };
     let (ms, ease) = match (animate, open) {
         (false, _) => (0, [0.0; 4]),
         (true, true) if crate::lively::enabled() => (420, [0.34, 1.32, 0.64, 1.0]),
@@ -211,6 +313,14 @@ fn glass_clip(win: &WebviewWindow, open: bool, animate: bool) -> crate::glass::C
         (true, false) => (240, [0.2, 0.0, 0.0, 1.0]),
     };
     crate::glass::Clip { x: x * s, y: y * s, w: w * s, h: h * s, r: r * s, ms, ease }
+}
+
+/// The glass moves to where the island is going.
+fn glass_follow(win: &WebviewWindow) {
+    let g = GLASS.load(Ordering::SeqCst);
+    if g != 0 {
+        crate::glass::clip(g, glass_clip(win, OPEN.load(Ordering::SeqCst), true));
+    }
 }
 
 fn place_glass(win: &WebviewWindow) {
@@ -221,6 +331,9 @@ fn place_glass(win: &WebviewWindow) {
     let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else { return };
     crate::glass::clip(g, glass_clip(win, OPEN.load(Ordering::SeqCst), false));
     crate::glass::place(g, win.hwnd().ok(), pos.x, pos.y, size.width as i32, size.height as i32);
+    if !visible_now() {
+        crate::glass::show(g, false); // place() shows it
+    }
 }
 
 /// Apply the saved theme: glass on or off, tint, and tell the page.
@@ -280,10 +393,38 @@ pub fn notch_glass(window: WebviewWindow, open: bool) {
 
 // ---------- click-through island + top-edge hot zone ----------
 
-static COLLAPSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static COLLAPSED: AtomicBool = AtomicBool::new(true);
 static HOT: AtomicIsize = AtomicIsize::new(0);
 const HOT_W: f64 = PILL_W + 40.0; // a bit wider than the island
 const HOT_H: f64 = 3.0;
+/// Rest on the edge this long: a quick pass on the way to a tab or a close
+/// button doesn't open anything. Longer when it would cover a busy app.
+const DWELL_MS: u32 = 110;
+const DWELL_HIDDEN_MS: u32 = 220;
+/// The slide out, plus a little.
+const SLIDE_MS: u32 = 300;
+static DWELLING: AtomicBool = AtomicBool::new(false);
+const DWELL_TIMER: usize = 1;
+const HIDE_TIMER: usize = 2;
+const REARM_TIMER: usize = 3;
+const WM_HOT_TIMER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+/// Show the strip when it has something to open.
+fn hot_update() {
+    let hidden = HIDDEN.load(Ordering::SeqCst);
+    hot_show(COLLAPSED.load(Ordering::SeqCst) && (!hidden || EDGE.load(Ordering::SeqCst)));
+}
+
+/// Start one of the strip's one-shot timers (they live on its thread).
+fn hot_later(id: usize, ms: u32) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    let h = HOT.load(Ordering::SeqCst);
+    if h != 0 {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(h as _)), WM_HOT_TIMER, WPARAM(id), LPARAM(ms as isize));
+        }
+    }
+}
 
 fn set_clickthrough(win: &WebviewWindow, on: bool) {
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_TRANSPARENT};
@@ -322,10 +463,59 @@ fn place_hot(center_x: i32, top: i32, scale: f64) {
 
 /// The mouse (or a file being dragged) reached the top edge: open the notch.
 fn hot_hit() {
-    if COLLAPSED.load(Ordering::SeqCst) {
-        if let Some(app) = APP.get() {
-            let _ = app.emit_to(LABEL, "notch-hot", ());
+    let Some(app) = APP.get() else { return };
+    if !COLLAPSED.load(Ordering::SeqCst) {
+        return;
+    }
+    if HIDDEN.load(Ordering::SeqCst) && !PEEK.swap(true, Ordering::SeqCst) {
+        if let Some(win) = app.get_webview_window(LABEL) {
+            apply_visibility(&win); // still above the screen; opening slides it in
         }
+    }
+    let _ = app.emit_to(LABEL, "notch-hot", ());
+}
+
+/// The mouse rested on the strip. Not while a button is down (dragging a
+/// window along the top) or the app hid the cursor (a video, a game).
+unsafe fn dwelt(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, GetWindowRect, CURSORINFO, CURSOR_SHOWING};
+    unsafe {
+        let mut c = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+        let mut r = windows::Win32::Foundation::RECT::default();
+        if GetCursorInfo(&mut c).is_err() || GetWindowRect(hwnd, &mut r).is_err() || c.flags.0 & CURSOR_SHOWING.0 == 0 {
+            return false;
+        }
+        let down = |k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
+        let p = c.ptScreenPos;
+        p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom && !down(VK_LBUTTON) && !down(VK_RBUTTON)
+    }
+}
+
+/// A click on the strip belongs to the app under it (browser tabs reach the
+/// very top edge): get out of the way and hand the click on.
+unsafe fn pass_click(hwnd: windows::Win32::Foundation::HWND, right: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, KillTimer, SetTimer, SM_SWAPBUTTON};
+    unsafe {
+        let _ = KillTimer(Some(hwnd), DWELL_TIMER);
+        DWELLING.store(false, Ordering::SeqCst);
+        hot_show(false);
+        // SendInput speaks physical buttons; Windows swaps them for lefties.
+        let physical_right = right != (GetSystemMetrics(SM_SWAPBUTTON) != 0);
+        let (down, up, key) = if physical_right {
+            (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, VK_RBUTTON)
+        } else {
+            (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, VK_LBUTTON)
+        };
+        let input = |f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } };
+        // Still held (a drag): the real release follows. Already let go: send it too.
+        if GetAsyncKeyState(key.0 as i32) < 0 {
+            SendInput(&[input(down)], size_of::<INPUT>() as i32);
+        } else {
+            SendInput(&[input(down), input(up)], size_of::<INPUT>() as i32);
+        }
+        SetTimer(Some(hwnd), REARM_TIMER, 800, None);
     }
 }
 
@@ -383,7 +573,37 @@ unsafe extern "system" fn hot_proc(
     use windows::Win32::UI::WindowsAndMessaging::*;
     match msg {
         WM_MOUSEMOVE => {
-            hot_hit();
+            // One dwell at a time: the first move starts it, more moves along
+            // the strip don't push it back.
+            if !DWELLING.swap(true, Ordering::SeqCst) {
+                let ms = if HIDDEN.load(Ordering::SeqCst) { DWELL_HIDDEN_MS } else { DWELL_MS };
+                unsafe { SetTimer(Some(hwnd), DWELL_TIMER, ms, None) };
+            }
+            windows::Win32::Foundation::LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            unsafe { pass_click(hwnd, msg == WM_RBUTTONDOWN) };
+            windows::Win32::Foundation::LRESULT(0)
+        }
+        WM_HOT_TIMER => {
+            unsafe { SetTimer(Some(hwnd), wp.0, lp.0 as u32, None) };
+            windows::Win32::Foundation::LRESULT(0)
+        }
+        WM_TIMER => {
+            let _ = unsafe { KillTimer(Some(hwnd), wp.0) };
+            if wp.0 == DWELL_TIMER {
+                DWELLING.store(false, Ordering::SeqCst);
+            }
+            match wp.0 {
+                DWELL_TIMER if unsafe { dwelt(hwnd) } => hot_hit(),
+                HIDE_TIMER => {
+                    if let Some(win) = APP.get().and_then(|a| a.get_webview_window(LABEL)) {
+                        apply_visibility(&win);
+                    }
+                }
+                REARM_TIMER => hot_update(),
+                _ => {}
+            }
             windows::Win32::Foundation::LRESULT(0)
         }
         WM_MOUSEACTIVATE => windows::Win32::Foundation::LRESULT(MA_NOACTIVATE as isize),
@@ -428,7 +648,7 @@ fn hot_start() {
         // Top center of the primary monitor (place() keeps it there later).
         let scale = windows::Win32::UI::HiDpi::GetDpiForSystem() as f64 / 96.0;
         place_hot(GetSystemMetrics(SM_CXSCREEN) / 2, 0, scale);
-        hot_show(COLLAPSED.load(Ordering::SeqCst));
+        hot_update();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             DispatchMessageW(&msg);

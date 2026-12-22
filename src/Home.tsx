@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { format, PRESETS, remainingOf, type Timer } from "./timer";
 import type { Media } from "./useLive";
 import { useArtColor } from "./useArtColor";
-import { Cup, Next, Pause, Play, Prev, Reset } from "./icons";
+import Lyrics from "./Lyrics";
+import { Cup, LyricsIcon, Next, Pause, Play, Prev, Reset } from "./icons";
 
 export default function Home({
   timer,
@@ -18,27 +19,43 @@ export default function Home({
   media: Media | null;
   active: boolean;
 }) {
+  const [lyrics, setLyrics] = useState(() => localStorage.getItem(LYRICS_KEY) === "1");
+  const showLyrics = lyrics && !!media;
+  const progress = useProgress(media, active, showLyrics ? LYRICS_TICK_MS : TICK_MS);
+  const toggleLyrics = () => {
+    localStorage.setItem(LYRICS_KEY, lyrics ? "0" : "1");
+    setLyrics(!lyrics);
+  };
   return (
     <div className="home">
-      <MediaCard media={media} active={active} />
-      <TimerCard timer={timer} />
-      <CoffeeCard on={coffee} toggle={toggleCoffee} />
+      <MediaCard media={media} progress={progress} lyrics={lyrics} toggleLyrics={toggleLyrics} />
+      {showLyrics && active ? (
+        <Lyrics media={media} pos={progress?.pos ?? null} />
+      ) : (
+        <>
+          <TimerCard timer={timer} />
+          <CoffeeCard on={coffee} toggle={toggleCoffee} />
+        </>
+      )}
     </div>
   );
 }
+
+const LYRICS_KEY = "wisp.lyrics"; // off until asked for: it needs the internet
+const LYRICS_TICK_MS = 200;
 
 const control = (action: "toggle" | "next" | "prev") => () => invoke("media_control", { action });
 
 const TICK_MS = 500; // the progress bar moves on only while Home is showing
 
 /** Where the track is now: the app's last report, moved on while playing. */
-function useProgress(media: Media | null, active: boolean) {
+function useProgress(media: Media | null, active: boolean, tick: number) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active || !media?.playing || media.durationMs == null) return;
-    const id = setInterval(() => setNow(Date.now()), TICK_MS);
+    const id = setInterval(() => setNow(Date.now()), tick);
     return () => clearInterval(id);
-  }, [active, media?.playing, media?.durationMs]);
+  }, [active, media?.playing, media?.durationMs, tick]);
   if (!media || media.durationMs == null || media.positionMs == null) return null;
   const moved = media.playing ? Math.max(0, now - media.atMs) : 0;
   return { pos: Math.min(media.durationMs, media.positionMs + moved), dur: media.durationMs };
@@ -52,9 +69,18 @@ const clock = (ms: number) => {
   return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 };
 
-function MediaCard({ media, active }: { media: Media | null; active: boolean }) {
+function MediaCard({
+  media,
+  progress,
+  lyrics,
+  toggleLyrics,
+}: {
+  media: Media | null;
+  progress: { pos: number; dur: number } | null;
+  lyrics: boolean;
+  toggleLyrics: () => void;
+}) {
   const tint = useArtColor(media?.art);
-  const progress = useProgress(media, active);
   const [drag, setDrag] = useState<number | null>(null); // position while the thumb is held
   if (!media) {
     return (
@@ -112,6 +138,9 @@ function MediaCard({ media, active }: { media: Media | null; active: boolean }) 
         </button>
         <button className="icon-btn ghost" aria-label="Next" onClick={control("next")} disabled={!media.canNext}>
           <Next size={14} />
+        </button>
+        <button className={`icon-btn ghost${lyrics ? " on" : ""}`} aria-label="Lyrics" aria-pressed={lyrics} title="Lyrics (from lrclib.net)" onClick={toggleLyrics}>
+          <LyricsIcon size={14} />
         </button>
       </div>
     </section>

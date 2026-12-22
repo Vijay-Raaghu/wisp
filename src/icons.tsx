@@ -229,3 +229,10 @@ export const Picture = ({ size }: P) => (
     <circle cx="10.5" cy="6" r="1" />
   </svg>
 );
+export const LyricsIcon = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M2.5 4h11M2.5 8h7M2.5 12h5" />
+    <circle cx="11.2" cy="12" r="1.6" />
+    <path d="M12.8 12V7.5l1.2.8" />
+  </svg>
+);
