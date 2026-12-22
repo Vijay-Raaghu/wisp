@@ -48,7 +48,7 @@ pub fn taskbar_created_msg() -> u32 {
 
 /// Explorer's main taskbar plus the ones on other monitors (never Wisp's
 /// own stand-in "Shell_TrayWnd" from tray.rs).
-fn tray_windows() -> Vec<HWND> {
+pub(crate) fn tray_windows() -> Vec<HWND> {
     let mut out = Vec::new();
     let me = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
     unsafe {
@@ -117,6 +117,7 @@ pub fn request_autohide() {
 /// back when it's off (or Wisp quits: `on` = false). The Wisp dock hides the
 /// taskbar itself and slides on its own, so it's left alone then.
 pub fn apply_autohide(on: bool) {
+    crate::attention::watch(on);
     if is_hidden() {
         return;
     }

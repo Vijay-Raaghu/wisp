@@ -15,6 +15,7 @@
 //! when Explorer restarts (TaskbarCreated).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -97,6 +98,8 @@ pub struct Theme {
     pub tray: bool,
     /// Tray and clock inside one long bar instead of sliding in at the corner.
     pub tray_dock: bool,
+    /// Tray icons and clock always there, each in its own glass section.
+    pub sections: bool,
     pub bounce: bool,
     /// Extra blur on the Wisp dock's glass, 0..1.
     pub blur: f64,
@@ -115,6 +118,7 @@ impl Default for Theme {
             search: true,
             tray: true,
             tray_dock: false,
+            sections: true,
             bounce: true,
             blur: 0.0,
         }
@@ -137,7 +141,7 @@ impl Theme {
         let hex: String = self.tint.trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect();
         let b = |v: bool| if v { 1 } else { 0 };
         format!(
-            "glass={};tint={};alpha={:.2};radius={:.0};icon={:.0};dots={};search={};tray={};traydock={};bounce={}",
+            "glass={};tint={};alpha={:.2};radius={:.0};icon={:.0};dots={};search={};tray={};traydock={};sections={};bounce={}",
             b(self.glass),
             if hex.len() == 6 { hex.as_str() } else { "1c1c1e" },
             self.alpha.clamp(0.0, 1.0),
@@ -147,6 +151,7 @@ impl Theme {
             b(self.search),
             b(self.tray),
             b(self.tray_dock),
+            b(self.sections),
             b(self.bounce)
         )
     }
@@ -155,7 +160,13 @@ impl Theme {
 pub fn options() -> Options {
     let s = settings::load();
     if let Some(v) = s.get(KEY) {
-        return serde_json::from_value(v.clone()).unwrap_or_default();
+        let mut o: Options = serde_json::from_value(v.clone()).unwrap_or_default();
+        // "Match wallpaper" is always glass (see notch.rs, theme()).
+        if o.theme.preset == "wallpaper" && !o.theme.glass {
+            o.theme.glass = true;
+            o.theme.alpha = o.theme.alpha.min(0.6);
+        }
+        return o;
     }
     // First run after the old island bar was removed: if it was in use, the
     // dock takes its place.
@@ -254,8 +265,13 @@ pub fn apply() -> Result<(), String> {
             tray_resync(h);
             return Ok(());
         }
-        // An older add-on from before a Wisp update: switch it off; a new one
-        // (if wanted) takes over below.
+        // An older add-on from before a Wisp update. This Explorer already
+        // refused the new one: don't make the taskbar flicker trying again.
+        if REFUSED.load(Ordering::SeqCst) == explorer_pid().unwrap_or(0) {
+            carry_on(h, f, &o.theme.effective());
+            return Ok(());
+        }
+        // Switch it off; a new one (if wanted) takes over below.
         send(h, WM_TAP_SET, 0);
     }
     // With the Wisp dock the add-on still goes in, unstyled: it relays tray
@@ -276,16 +292,23 @@ pub fn apply() -> Result<(), String> {
         }
     }
     // The copy from before an update is still in there and Explorer won't swap
-    // it until it restarts. It speaks the same language: let it carry on, and
-    // have apps send their tray icons to it (that used to be skipped here, so
-    // after every update the notch had almost no tray icons).
+    // it until it restarts. Let it carry on, and say so once.
+    REFUSED.store(explorer_pid().unwrap_or(0), Ordering::SeqCst);
     if let Some(h) = tap_window() {
-        send_theme(h, &o.theme.effective());
-        send(h, WM_TAP_SET, f);
-        tray_resync(h);
-        return Ok(());
+        carry_on(h, f, &o.theme.effective());
     }
-    Err("Restart Explorer to update the dock".into())
+    Err("Restart Explorer to update the taskbar".into())
+}
+
+/// Explorer (process id) that wouldn't take this version's add-on.
+static REFUSED: AtomicU32 = AtomicU32::new(0);
+
+/// An older add-on speaks the same language: give it the look and have apps
+/// send their tray icons to it, or the notch has almost none after an update.
+fn carry_on(h: HWND, flags: usize, theme: &Theme) {
+    send_theme(h, theme);
+    send(h, WM_TAP_SET, flags);
+    tray_resync(h);
 }
 
 /// Live theme change: the add-on rebuilds the dock with it.

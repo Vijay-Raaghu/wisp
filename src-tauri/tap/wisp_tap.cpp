@@ -7,8 +7,8 @@
 //   - the buttons sit in a floating glass (acrylic) pill with bigger icons,
 //     dots under running apps and the search box shrunk to an icon,
 //   - icons grow as the mouse moves over them and bounce when an app opens,
-//   - the tray and clock slide in as their own pill when the mouse reaches
-//     the bottom-right corner.
+//   - the tray and the clock each get their own glass section (or slide in at
+//     the bottom-right corner, sit in one long bar, or are hidden).
 // The look comes from a theme string Wisp sends ("glass=1;tint=1c1c1e;...").
 // Everything it changes is a local value or an element it added, so turning
 // it off (Wisp quits, or the switch in Settings) clears exactly those and the
@@ -94,8 +94,9 @@ constexpr unsigned STYLE = 1, ZOOM = 2;
 
 // Layout inside the 48 px taskbar (outer radius = inner + inset + border).
 constexpr double DOCK_MARGIN = 2;      // gap above and below the pill
-constexpr double DOCK_PAD = 6;
-constexpr double BAR_EDGE = 8;         // "tray inside the dock": gap between the long bar and the screen sides         // pill padding left/right of the first/last button
+constexpr double DOCK_PAD = 6;         // pill padding left/right of the first/last button
+constexpr double SECTION_GAP = 6;      // between the tray's section and the clock's
+constexpr double BAR_EDGE = 8;         // "tray inside the dock": gap between the long bar and the screen sides
 constexpr double HOVER_RADIUS = 12;    // the buttons' own hover highlight
 constexpr double DOT = 5;              // running-app dot
 constexpr double TRAY_ZONE = 56;       // bottom-right corner that brings the tray in
@@ -105,6 +106,8 @@ constexpr int TRAY_HIDE_MS = 700;
 constexpr float ZOOM_MAX = 0.45f;
 constexpr double ZOOM_REACH = 120;
 constexpr int ZOOM_MS = 140;
+constexpr UINT_PTR SETTLE_TIMER = 1;
+constexpr UINT SETTLE_MS = 400; // the taskbar's own slide after an app opens or closes is over by then
 constexpr ULONGLONG BOUNCE_AFTER_MS = 4000; // no bounces for apps already open when the add-on loads
 
 // ---------- theme ----------
@@ -119,6 +122,7 @@ struct Theme {
     bool search = true;         // search box -> search icon
     bool tray = true;           // tray + clock on hover (else hidden)
     bool trayDock = false;      // instead: one long bar with the tray and clock inside, at the right
+    bool sections = true;       // instead: always there, the tray icons and the clock each in their own pill
     bool bounce = true;         // bounce when an app opens
 };
 
@@ -142,6 +146,7 @@ static Theme parse_theme(std::wstring_view s) {
         else if (key == L"search") t.search = on;
         else if (key == L"tray") t.tray = on;
         else if (key == L"traydock") t.trayDock = on;
+        else if (key == L"sections") t.sections = on;
         else if (key == L"bounce") t.bounce = on;
     }
     return t;
@@ -189,6 +194,8 @@ struct Tray {
     weak_ref<FrameworkElement> frame;  // SystemTray.SystemTrayFrame
     weak_ref<Panel> host;              // XamlRoot content, holds our corner zone
     Border zone{nullptr};
+    Border section[2]{nullptr, nullptr}; // glass behind the tray icons and behind the clock
+    event_token layout{};
     DispatcherTimer hideTimer{nullptr};
     event_token zoneEnter{}, tick{};
     bool shown = false;
@@ -335,6 +342,18 @@ static FrameworkElement ancestor_of_type(DependencyObject o, wchar_t const* type
     return nullptr;
 }
 
+/// Newer Windows 11 builds keep the tray and clock in the same row as the app
+/// buttons, as its last item; before that it sat beside the row.
+static bool is_tray_item(FrameworkElement const& item) {
+    if (type_of(item) != L"Taskbar.TaskbarExtensionElement") return false;
+    bool tray = false;
+    walk(item, [&](DependencyObject const& o, int depth) {
+        if (type_of(o) == L"SystemTray.SystemTrayFrame") tray = true;
+        return !tray && depth < 3;
+    });
+    return tray;
+}
+
 // ---------- surfaces ----------
 
 /// The dock / tray surface: acrylic glass (blurs the desktop behind the
@@ -370,6 +389,13 @@ static Brush edge_brush() {
 
 // ---------- dock pill ----------
 
+/// Windows slides the buttons to their new places without a layout pass at the
+/// end, so a measurement taken during one can be of a button on its way.
+/// Measure once more when it's quiet (one-shot, moved back by each new layout).
+static void settle_soon() {
+    if (g_wnd) SetTimer(g_wnd, SETTLE_TIMER, SETTLE_MS, nullptr);
+}
+
 // The row is as wide as the screen, so the pill spans its visible buttons
 // (Start .. last app), not the row itself.
 static void place_pill(Dock& d) {
@@ -382,6 +408,7 @@ static void place_pill(Dock& d) {
         auto fe = VisualTreeHelper::GetChild(rep, i).try_as<FrameworkElement>();
         if (!fe || fe.Visibility() == Visibility::Collapsed || fe.ActualWidth() < 1) continue;
         if (type_of(fe) == L"Taskbar.AugmentedEntryPointButton") continue; // widgets, hidden
+        if (is_tray_item(fe)) continue; // has its own glass
         auto at = fe.TransformToVisual(root).TransformPoint({0, 0});
         if (at.X < -1000 || at.Y < -1000) continue; // recycled button parked off-screen by the repeater
         lo = (std::min)(lo, double(at.X));
@@ -585,6 +612,15 @@ static void show_tray(Tray& t, bool show) {
 }
 
 static void remove_tray(Tray& t) {
+    if (t.layout) {
+        if (auto f = lock(t.frame)) f.LayoutUpdated(t.layout);
+    }
+    if (auto host = lock(t.host)) {
+        for (auto& s : t.section) {
+            uint32_t i;
+            if (s && host.Children().IndexOf(s, i)) host.Children().RemoveAt(i);
+        }
+    }
     if (t.hideTimer) {
         t.hideTimer.Stop();
         if (t.tick) t.hideTimer.Tick(t.tick);
@@ -612,6 +648,85 @@ static Tray* tray_for(FrameworkElement const& frame) {
     return nullptr;
 }
 
+/// Keep the two glass sections behind the tray icons and the clock.
+static void place_sections(Tray& t) {
+    auto frame = lock(t.frame);
+    auto host = lock(t.host);
+    if (!frame || !host || !t.section[0]) return;
+    auto row = find_named(frame, L"SystemTrayFrameGrid");
+    if (!row) return;
+    double lo[2] = {1e9, 1e9}, hi[2] = {-1e9, -1e9};
+    if (frame.Visibility() == Visibility::Visible) {
+        for (int i = 0, n = VisualTreeHelper::GetChildrenCount(row); i < n; i++) {
+            auto fe = VisualTreeHelper::GetChild(row, i).try_as<FrameworkElement>();
+            if (!fe || fe.Visibility() == Visibility::Collapsed || fe.ActualWidth() < 1) continue;
+            auto name = fe.Name();
+            if (name == L"ShowDesktopStack") continue; // the sliver at the screen's edge
+            int s = name == L"NotificationCenterButton" ? 1 : 0;
+            double x = fe.TransformToVisual(host).TransformPoint({0, 0}).X;
+            lo[s] = (std::min)(lo[s], x);
+            hi[s] = (std::max)(hi[s], x + fe.ActualWidth());
+        }
+    }
+    // Only touch what moved: setting it triggers another layout pass.
+    for (int s = 0; s < 2; s++) {
+        auto& b = t.section[s];
+        bool any = hi[s] > lo[s] && lo[s] > -1000; // parked off-screen otherwise
+        auto vis = any ? Visibility::Visible : Visibility::Collapsed;
+        if (b.Visibility() != vis) b.Visibility(vis);
+        if (!any) continue;
+        double x = lo[s] - DOCK_PAD, w = hi[s] - lo[s] + DOCK_PAD * 2;
+        if (std::fabs(b.Margin().Left - x) > 0.5 || !(std::fabs(b.Width() - w) <= 0.5)) {
+            b.Width(w);
+            b.Margin({x, DOCK_MARGIN, 0, DOCK_MARGIN});
+        }
+    }
+}
+
+static void setup_sections(FrameworkElement const& frame, Panel const& host) {
+    Tray* t = tray_for(frame);
+    // Room between the two. The clock may be rebuilt, so on every refresh.
+    if (auto clock = find_named(frame, L"NotificationCenterButton")) {
+        set_local(clock, FrameworkElement::MarginProperty(), box_value(ThicknessHelper::FromLengths(DOCK_PAD * 2 + SECTION_GAP, 0, 0, 0)));
+    }
+    if (!t) {
+        t = &g_trays.emplace_back();
+        t->frame = make_weak(frame);
+        t->host = make_weak(host);
+        t->shown = true;
+        for (auto& s : t->section) {
+            s = Border();
+            s.Name(L"WispSection");
+            s.CornerRadius(CornerRadiusHelper::FromUniformRadius(g_theme.radius));
+            s.HorizontalAlignment(HorizontalAlignment::Left);
+            s.VerticalAlignment(VerticalAlignment::Stretch);
+            s.IsHitTestVisible(false);
+            s.Background(surface_brush());
+            s.BorderThickness(ThicknessHelper::FromUniformLength(1));
+            s.BorderBrush(edge_brush());
+            s.Visibility(Visibility::Collapsed);
+            if (auto g = host.try_as<Grid>()) {
+                auto cols = g.ColumnDefinitions().Size();
+                auto rows = g.RowDefinitions().Size();
+                if (cols > 1) Grid::SetColumnSpan(s, cols);
+                if (rows > 1) Grid::SetRowSpan(s, rows);
+            }
+            host.Children().InsertAt(0, s);
+        }
+        auto fw = make_weak(frame);
+        t->layout = frame.LayoutUpdated([fw](Obj const&, Obj const&) {
+            try {
+                if (auto f = lock(fw)) {
+                    if (Tray* t = tray_for(f)) place_sections(*t);
+                    settle_soon();
+                }
+            }
+            GUARD(L"tray layout")
+        });
+    }
+    place_sections(*t);
+}
+
 /// Tray hidden until the mouse reaches the bottom-right corner, then shown
 /// as its own glass pill; hidden again a moment after the mouse leaves it.
 static void setup_tray(FrameworkElement const& frame, Panel const& host) {
@@ -625,6 +740,10 @@ static void setup_tray(FrameworkElement const& frame, Panel const& host) {
         // Always there, on the long bar itself (no own pill, no corner zone).
         if (t) remove_tray(*t);
         set_local(frame, FrameworkElement::MarginProperty(), box_value(ThicknessHelper::FromLengths(0, DOCK_MARGIN, BAR_EDGE + 6, DOCK_MARGIN)));
+        return;
+    }
+    if (g_theme.sections) {
+        setup_sections(frame, host);
         return;
     }
     // Its row of icons becomes a pill.
@@ -876,7 +995,12 @@ static void refresh() {
                 set_local(fe, UIElement::VisibilityProperty(), collapsed);
                 return false;
             } else if (type == L"SystemTray.SystemTrayFrame") {
-                if (auto host = VisualTreeHelper::GetParent(fe).try_as<Panel>()) setup_tray(fe, host);
+                // Our own elements go in the nearest Grid above it. Not just any
+                // Panel: the app row (ItemsRepeater) is one too, and it manages
+                // its children itself.
+                auto up = VisualTreeHelper::GetParent(fe);
+                while (up && !up.try_as<Grid>()) up = VisualTreeHelper::GetParent(up);
+                if (up) setup_tray(fe, up.as<Panel>());
                 return false;
             } else if (name == L"TaskbarFrameRepeater" && !repeater) {
                 repeater = fe;
@@ -891,7 +1015,7 @@ static void refresh() {
         // rebuilds an item's icon on hover, so follow the current one.
         for (int i = 0, n = VisualTreeHelper::GetChildrenCount(repeater); i < n; i++) {
             auto item = VisualTreeHelper::GetChild(repeater, i).try_as<FrameworkElement>();
-            if (!item || type_of(item) == L"Taskbar.AugmentedEntryPointButton") continue;
+            if (!item || type_of(item) == L"Taskbar.AugmentedEntryPointButton" || is_tray_item(item)) continue;
             FrameworkElement icon{nullptr};
             walk(item, [&](DependencyObject const& o, int) {
                 if (icon) return false;
@@ -952,6 +1076,7 @@ static void refresh() {
                     for (auto& b : g_buttons) {
                         if (b.zoomed) zoom_geometry(b);
                     }
+                    settle_soon();
                 }
                 GUARD(L"layout")
             });
@@ -1061,8 +1186,8 @@ static void dump() {
         fwprintf(f, L"zoom: %d of %zu icons attached, amount %.2f, x %.0f, inside %d\n", zoomed, g_buttons.size(), amount, x,
                  g_docks.empty() ? -1 : int(g_docks[0].inside));
     }
-    fwprintf(f, L"theme: glass=%d tint=%06x alpha=%.2f radius=%.0f icon=%.0f dots=%d search=%d tray=%d traydock=%d bounce=%d\n", g_theme.glass,
-             g_theme.tint, g_theme.alpha, g_theme.radius, g_theme.icon, g_theme.dots, g_theme.search, g_theme.tray, g_theme.trayDock, g_theme.bounce);
+    fwprintf(f, L"theme: glass=%d tint=%06x alpha=%.2f radius=%.0f icon=%.0f dots=%d search=%d tray=%d traydock=%d sections=%d bounce=%d\n", g_theme.glass,
+             g_theme.tint, g_theme.alpha, g_theme.radius, g_theme.icon, g_theme.dots, g_theme.search, g_theme.tray, g_theme.trayDock, g_theme.sections, g_theme.bounce);
     fflush(f);
     for (auto& wf : g_frames) try {
         auto frame = lock(wf);
@@ -1157,6 +1282,15 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             tray_hook_on();
             tray_resync();
             return 1;
+        case WM_TIMER:
+            if (wp != SETTLE_TIMER) break;
+            KillTimer(h, SETTLE_TIMER);
+            for (auto& d : g_docks) place_pill(d);
+            for (auto& b : g_buttons) {
+                if (b.zoomed) zoom_geometry(b);
+            }
+            for (auto& t : g_trays) place_sections(t);
+            return 0;
         case WM_TAP_RETIRE: {
             tray_hook_off();
             g_flags = 0;

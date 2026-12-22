@@ -271,7 +271,14 @@ impl Default for NotchTheme {
 }
 
 fn theme() -> NotchTheme {
-    crate::settings::load().get(THEME_KEY).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+    let mut t: NotchTheme = crate::settings::load().get(THEME_KEY).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    // "Match wallpaper" is always glass. Older versions could save it as off,
+    // with a solid theme's strength: Settings then showed a locked "Glass off".
+    if t.preset == "wallpaper" && !t.glass {
+        t.glass = true;
+        t.alpha = t.alpha.min(0.65);
+    }
+    t
 }
 
 /// With "Match wallpaper" the colour comes from the wallpaper. Glass gets a

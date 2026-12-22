@@ -353,6 +353,18 @@ Added (what competing apps have that Wisp didn't):
 
 **Idle:** Wisp 0.07 % CPU, 256 MB (9 processes) with the live wallpaper off, same as before this round. With a 20 fps video wallpaper playing: 1.5-1.8 % CPU, about 390 MB (10 processes), nearly all of it video playback.
 
+### 0.2.2: the taskbar that stayed out (2026-12-22)
+- [x] Windows / restyled taskbar with "Hide automatically": an app flashing for attention (a new message) makes Windows slide the taskbar out and keep it out until the mouse has been over it. The 0.2.0 fix only covered the Wisp dock. `attention.rs` now listens for flashes (shell hook, only while auto-hide is on), lets the taskbar show for 4 s, then stops the flash and takes that app's button off and back on (200 ms apart), which makes it tuck away; it checks, and tries up to 3 times. Nothing in Windows' settings is changed. Reproduced and checked with a flashing test window: it stayed out every time without the fix (9 of 9). The first build (0.2.1, not released) had no gap between off and on and failed 3 of 9 times; with it 13 of 13 worked. In the installed 0.2.2: 7 of 7, about 4.5 s after the flash.
+- [x] Settings: "Match wallpaper" could show a locked "Glass off" (saved wrong by an older version); Custom did nothing from "Match wallpaper"; unticking Glass there on the dock had no effect. Fixed, and themes saved wrong are repaired when read.
+
+### 0.2.4: glass sections on the restyled taskbar (2026-12-22)
+- [x] The restyled taskbar showed one long glass bar. This Windows build (26300) moved the tray and clock into the same row as the app buttons (`Taskbar.TaskbarExtensionElement`), so the add-on didn't find the tray and stretched the apps' glass over it. It now finds the tray in either place and leaves it out of the apps' glass.
+- [x] New default "In their own glass sections": apps, tray icons and clock each get their own glass. The older choices (slide in at the corner, one long bar, only in the notch) are still in Settings.
+- [x] If Explorer refuses the updated add-on, Wisp says so once and leaves the old one running instead of retrying on every change.
+- [x] In 0.2.3 (not released) the apps' glass ended 23 px short after an app closed: Windows slides the buttons over without a layout pass at the end, and Wisp had measured them on the way. 0.2.4 measures once more 400 ms after things go quiet (one-shot). Installed 0.2.4: the glass fit the buttons in 11 of 11 checks (test windows opened and closed 5 times), and the bar tucked away 3 of 3 times after a flash.
+- An Explorer that has been running a long time refuses the new add-on until it's restarted (or signing out); a fresh one took it at once.
+- Checked on the real taskbar in 0.2.3: three separate pieces, the glass grows when an app opens, the bar tucked away 3 of 3 times after a flash, idle 0.04 % CPU for all Wisp processes.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

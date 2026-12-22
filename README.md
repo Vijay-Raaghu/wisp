@@ -20,20 +20,20 @@ Built from scratch with Tauri v2 (Rust) and React.
 
 **Needs:** Windows 11, 64-bit. (Windows 10 runs the notch and launcher; the taskbar styles need Windows 11.)
 
-1. Go to the [**Releases**](https://github.com/Vijay-Raaghu/wisp/releases/latest) page and download `Wisp_0.2.0_x64-setup.exe`.
+1. Go to the [**Releases**](https://github.com/Vijay-Raaghu/wisp/releases/latest) page and download `Wisp_0.2.4_x64-setup.exe`.
 2. Run it. It installs for your user only, so no admin rights are needed.
 3. **"Windows protected your PC"** shows up because the installer isn't code-signed (signing costs money). Click **More info**, then **Run anyway**.
 4. A welcome screen lets you pick a taskbar style and a look. Nothing on your PC changes until you pick something. Everything else is in **Settings…** (right-click Wisp's tray icon).
 
 **Antivirus note:** the restyled taskbar works by loading a small add-on into Windows Explorer. Some antivirus tools, including Microsoft Defender, may flag that add-on as suspicious even though it's harmless. If Wisp's taskbar options don't work, check your antivirus history. If you trust this build, you can allow the `%LOCALAPPDATA%\Wisp` folder. The notch, launcher and Wisp's own dock don't need the add-on.
 
-**Check the download (optional):** SHA-256 of `Wisp_0.2.0_x64-setup.exe`:
+**Check the download (optional):** SHA-256 of `Wisp_0.2.4_x64-setup.exe`:
 
 ```
-53491329523f4b856748e3f3ecf18af436c4a6511543dc61d95db03db1ad2e96
+549dffdca3dbaac0d9bf2158740c7f2923418887edd7c24327abc77534f8cad7
 ```
 
-In PowerShell: `Get-FileHash .\Wisp_0.2.0_x64-setup.exe`
+In PowerShell: `Get-FileHash .\Wisp_0.2.4_x64-setup.exe`
 
 ## Uninstall
 

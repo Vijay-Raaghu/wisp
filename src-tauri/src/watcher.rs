@@ -630,6 +630,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             crate::wallpaper::ensure(); // it was destroyed with the old desktop
             LRESULT(0)
         }
+        m if m == crate::attention::shell_msg() => {
+            crate::attention::on_shell(hwnd, wp.0, lp.0);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == crate::attention::TIMER => {
+            crate::attention::on_timer(hwnd);
+            LRESULT(0)
+        }
         WM_HOTKEY if wp.0 as i32 == crate::launcher::HOTKEY_ID => {
             if let Some(app) = APP.get() {
                 crate::launcher::toggle(app);
