@@ -670,3 +670,78 @@ pub fn launcher_system(action: String) -> Result<(), String> {
 pub fn launcher_notch(app: AppHandle, command: serde_json::Value) {
     let _ = app.emit_to(crate::notch::LABEL, "notch-command", command);
 }
+
+// ---------- paste text, move windows (act on the app you were in) ----------
+
+/// Snippets: put the text on the clipboard and paste it into the app that had
+/// focus before the launcher opened.
+#[tauri::command]
+pub async fn launcher_paste(window: WebviewWindow, text: String) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_V};
+    crate::clipboard::copy_text(&text)?;
+    let target = crate::watcher::prev_foreground();
+    hide(&window);
+    if target == 0 {
+        return Ok(());
+    }
+    unsafe {
+        let _ = SetForegroundWindow(HWND(target as _));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    // Only if focus really went back: never type into some other window.
+    if unsafe { GetForegroundWindow() }.0 as isize != target {
+        return Ok(()); // it's on the clipboard, ready for Ctrl+V
+    }
+    let key = |k: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } },
+    };
+    unsafe {
+        SendInput(&[key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)], size_of::<INPUT>() as i32);
+    }
+    Ok(())
+}
+
+/// "left half", "top right", "center"...: move the window you were in.
+/// `area` = x, y, width, height as fractions of the screen's work area.
+#[tauri::command]
+pub async fn launcher_snap(window: WebviewWindow, area: [f64; 4]) -> Result<(), String> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    let h = HWND(crate::watcher::prev_foreground() as _);
+    hide(&window);
+    if area.iter().any(|v| !(0.0..=1.0).contains(v)) {
+        return Err("bad size".into());
+    }
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() {
+            return Err("no window to move".into());
+        }
+        if GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 {
+            return Err("that window can't be resized".into());
+        }
+        if IsZoomed(h).as_bool() || IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+            return Err("no screen".into());
+        }
+        // Windows have invisible resize borders: line up what you can see.
+        let (mut outer, mut seen) = (RECT::default(), RECT::default());
+        let _ = GetWindowRect(h, &mut outer);
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as *mut c_void, size_of::<RECT>() as u32).is_err() {
+            seen = outer;
+        }
+        let w = mi.rcWork;
+        let (ww, wh) = ((w.right - w.left) as f64, (w.bottom - w.top) as f64);
+        let x = w.left + (area[0] * ww).round() as i32 - (seen.left - outer.left);
+        let y = w.top + (area[1] * wh).round() as i32 - (seen.top - outer.top);
+        let cx = (area[2] * ww).round() as i32 + (seen.left - outer.left) + (outer.right - seen.right);
+        let cy = (area[3] * wh).round() as i32 + (seen.top - outer.top) + (outer.bottom - seen.bottom);
+        SetWindowPos(h, None, x, y, cx, cy, SWP_NOZORDER).map_err(|_| "Windows didn't allow moving that window")?;
+        let _ = SetForegroundWindow(h);
+    }
+    Ok(())
+}

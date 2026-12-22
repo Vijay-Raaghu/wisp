@@ -330,6 +330,29 @@ User: the island stayed over a maximized browser's tabs; the genie looked like s
 - [x] "Match wallpaper" keeps the wallpaper's colour but now uses your tint strength and blur; moving those sliders no longer switches the theme to Custom.
 - Checked: the effect is accepted by Windows on this PC and the glass renders with it; sliders save and apply. The difference is hard to see over a plain part of the wallpaper.
 
+### 0.2.0: reliability round and market gaps (2026-12-22)
+User: the dock sticks until hovered again, the wallpaper goes back to Windows' own, the battery is wrong (36 % while Windows said 80 %), and the notch should slide in on hover in fullscreen like the taskbar. Then: add what others have so it can compete.
+
+Causes found and fixed:
+- [x] Dock stuck: any touch of the bottom edge revealed it, but only leaving the dock itself hid it. While it's out it now checks where the mouse really is (200 ms, stops once tucked). The open notch does the same.
+- [x] Wallpaper gone: Explorer had restarted while Wisp ran; the player lives inside Explorer's desktop and died with it. `wallpaper::ensure()` puts it back on TaskbarCreated, wake, unlock, display changes and when the shell puts a layer over it.
+- [x] Battery stale: PBT_APMPOWERSTATUSCHANGE isn't sent for every percent. Now GUID_BATTERY_PERCENTAGE_REMAINING, plus a re-read with the clock each minute and on wake.
+- [x] Settings could be wiped: several threads re-read and rewrote settings.json without a lock; one catching it half written saved an almost empty file. Now one locked in-memory copy, written aside and swapped in, with a `.bak`.
+- [x] Notch over maximized / fullscreen windows: slides in when the mouse rests on the top edge (220 ms; not with a button down, a hidden cursor or an exclusive-fullscreen game), slides out after. Clicks on the edge strip are handed to the app under it. It also steps aside for a window whose close button it would cover.
+- [x] Tray icons missing in the notch: Wisp mistook its own "send your icons again" broadcast for an Explorer restart and lost most of them; and after an app update the older add-on still in Explorer was never asked to re-send. Both fixed, and the add-on now builds to the same bytes from the same source, so most updates don't need to swap it.
+- [x] Stepped-aside notch took about a second to draw (a hidden page sleeps). It now stays shown with an empty region, and is only truly hidden in exclusive-fullscreen games.
+
+Added (what competing apps have that Wisp didn't):
+- [x] Dock: live window previews (DWM thumbnails, no cost per frame).
+- [x] Synced lyrics from LRCLIB (off by default; title, artist, length only). Click a line to jump there.
+- [x] Camera / microphone in-use dots (reads Windows' own usage records, wakes only when they change).
+- [x] Launcher: snippets (pasted into the app you were in) and window moves (halves, quarters, thirds, center).
+- [x] Welcome window on a new PC; About card with an update check (manual, or daily if turned on).
+- Not done, worth doing next: calendar / next class from an ICS link, automatic updates (needs signing), code signing.
+- Checked on screen: all of the above except the camera/microphone dot (not switched on in testing) and a real Explorer restart (tested by destroying the player window instead: back in 0.5 s).
+
+**Idle:** Wisp 0.07 % CPU, 256 MB (9 processes) with the live wallpaper off, same as before this round. With a 20 fps video wallpaper playing: 1.5-1.8 % CPU, about 390 MB (10 processes), nearly all of it video playback.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

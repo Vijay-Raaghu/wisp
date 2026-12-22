@@ -65,13 +65,15 @@ pub struct Options {
     pub autohide: bool,
     /// Wisp dock: minimized windows flow into their icon (genie.rs).
     pub genie: bool,
+    /// Wisp dock: live pictures of an app's windows when resting on its icon.
+    pub previews: bool,
     pub zoom: bool,
     pub theme: Theme,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { enabled: false, own: false, autohide: false, genie: true, zoom: true, theme: Theme::default() }
+        Self { enabled: false, own: false, autohide: false, genie: true, previews: true, zoom: true, theme: Theme::default() }
     }
 }
 
@@ -189,7 +191,7 @@ fn dll_path() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn explorer_pid() -> Option<u32> {
+pub(crate) fn explorer_pid() -> Option<u32> {
     let tray = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok()?;
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(tray, Some(&mut pid)) };
@@ -272,6 +274,16 @@ pub fn apply() -> Result<(), String> {
                 return Ok(());
             }
         }
+    }
+    // The copy from before an update is still in there and Explorer won't swap
+    // it until it restarts. It speaks the same language: let it carry on, and
+    // have apps send their tray icons to it (that used to be skipped here, so
+    // after every update the notch had almost no tray icons).
+    if let Some(h) = tap_window() {
+        send_theme(h, &o.theme.effective());
+        send(h, WM_TAP_SET, f);
+        tray_resync(h);
+        return Ok(());
     }
     Err("Restart Explorer to update the dock".into())
 }

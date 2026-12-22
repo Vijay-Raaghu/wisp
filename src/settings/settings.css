@@ -395,3 +395,61 @@ kbd {
   font-size: 13px;
   font-weight: 600;
 }
+
+/* Welcome window */
+.wl > h2 {
+  margin-top: 26px;
+}
+.wl .st-row.tight {
+  margin-top: 18px;
+}
+.wl-tips {
+  list-style: none;
+  margin: 10px 0 18px;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.wl-tips li {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 12px;
+  align-items: baseline;
+}
+.wl-tips kbd {
+  justify-self: start;
+}
+.wl-tips span {
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+/* Snippets */
+.st-plugins li.st-snip {
+  grid-template-columns: 1fr auto auto;
+}
+.st-clip {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-snip-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.st-snip-form .st-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.st-snip-form textarea {
+  height: auto;
+  padding: 8px 10px;
+  resize: vertical;
+  font: inherit;
+  user-select: text;
+}
+.st-snip-form .st-btn {
+  justify-self: start;
+}

@@ -34,6 +34,8 @@ use crate::notch;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static WATCHER: AtomicIsize = AtomicIsize::new(0);
 static PREV_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
+/// The Explorer that owns the taskbar (its process id).
+static EXPLORER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static BEFORE_US: AtomicIsize = AtomicIsize::new(0);
 static US_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -62,6 +64,9 @@ const WM_TASKBAR_MSG: u32 = crate::taskbar::WM_TASKBAR;
 const WM_AUTOHIDE_MSG: u32 = crate::taskbar::WM_AUTOHIDE;
 /// GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS: the screen brightness in % (laptops).
 const GUID_VIDEO_BRIGHTNESS: windows::core::GUID = windows::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
+/// GUID_BATTERY_PERCENTAGE_REMAINING: sent for every percent, unlike
+/// PBT_APMPOWERSTATUSCHANGE (which many laptops only send at big steps).
+const GUID_BATTERY_PERCENT: windows::core::GUID = windows::core::GUID::from_u128(0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1);
 
 pub fn start(app: AppHandle) {
     let _ = APP.set(app);
@@ -101,10 +106,12 @@ pub fn start(app: AppHandle) {
         let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         // Screen brightness changes (the lively notch's HUD; only acted on when it's on).
         let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_BATTERY_PERCENT, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
         // Hide the Windows taskbar if the Wisp dock replaces it, or put it back
         // if a previous run didn't get to (crash). Then the restyled taskbar /
         // tray relay add-on (off the thread: it waits on Explorer).
+        EXPLORER.store(crate::dock::explorer_pid().unwrap_or(0), Ordering::SeqCst);
         let own = crate::wdock::enabled();
         crate::taskbar::recover_if_needed(own);
         crate::taskbar::apply_autohide(crate::taskbar::autohide_wanted());
@@ -129,6 +136,7 @@ pub fn start(app: AppHandle) {
             WINEVENT_OUTOFCONTEXT,
         );
         PREV_FOREGROUND.store(GetForegroundWindow().0 as isize, Ordering::SeqCst);
+        recheck_fullscreen(); // started over a maximized or fullscreen window?
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -218,21 +226,70 @@ fn check_fullscreen() {
     // (Not QUNS_BUSY: it's also reported on the lock screen and other
     // non-fullscreen states; the window check below covers fullscreen apps.)
     let busy = unsafe { SHQueryUserNotificationState() }.is_ok_and(|q| q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE);
-    let full = busy || unsafe { really_fullscreen() };
+    if hwnd().is_none() {
+        return; // quitting
+    }
+    let Some(fg) = front_app() else { return };
+    let full = busy || unsafe { really_fullscreen(fg) };
     // The island also steps aside for a maximized window (Settings -> Notch),
-    // so tabs and buttons along the top edge are all the app's.
-    let hide_notch = full || (notch::hide_over_maximized() && unsafe { front_maximized() });
+    // or one whose close button it would cover, so everything along the top
+    // edge is the app's. Like an auto-hidden taskbar, it comes back when the
+    // mouse rests on the top edge (not in exclusive-fullscreen games).
+    let aside = notch::hide_over_maximized() && unsafe { front_maximized(fg) || caption_under_island(fg) };
     if FULL.swap(full, Ordering::SeqCst) != full {
         crate::wdock::set_visible(!full);
     }
-    if NOTCH_HIDDEN.swap(hide_notch, Ordering::SeqCst) != hide_notch {
-        if let Some(win) = notch_window() {
-            notch::show(&win, !hide_notch);
-        }
+    if let Some(win) = notch_window() {
+        notch::set_hidden(&win, full || aside, !busy);
     }
 }
 
-static NOTCH_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The front app's window. While one of Wisp's own windows has focus (the
+/// notch slid in over a fullscreen app, Settings) it's the app behind it.
+fn front_app() -> Option<HWND> {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() {
+            return None; // focus is moving: another event follows
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid != std::process::id() {
+            return Some(fg);
+        }
+        let prev = HWND(PREV_FOREGROUND.load(Ordering::SeqCst) as _);
+        (IsWindow(Some(prev)).as_bool() && !IsIconic(prev).as_bool()).then_some(prev)
+    }
+}
+
+/// The island would sit on this window's minimize / maximize / close buttons
+/// (a window snapped to the left half ends right under it).
+unsafe fn caption_under_island(fg: HWND) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    unsafe {
+        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
+        if style & WS_CAPTION.0 != WS_CAPTION.0 || style & WS_SYSMENU.0 == 0 {
+            return false;
+        }
+        let mut r = RECT::default();
+        if DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, size_of::<RECT>() as u32).is_err() {
+            return false;
+        }
+        let Some((l, t, right, b)) = notch::island_rect() else { return false };
+        let s = (b - t) as f64 / 38.0;
+        let (bl, bb) = (r.right - (150.0 * s) as i32, r.top + (40.0 * s) as i32);
+        r.top < b && bb > t && bl < right && r.right > l
+    }
+}
+
+/// The battery level, charger or time jumped: the notch reads them again.
+fn power_changed() {
+    if let Some(app) = APP.get() {
+        use tauri::Emitter;
+        let _ = app.emit_to(notch::LABEL, "power-status", ());
+    }
+}
 
 /// Settings changed: check again now.
 pub fn recheck_fullscreen() {
@@ -242,16 +299,10 @@ pub fn recheck_fullscreen() {
 }
 
 /// The front window is maximized on the notch's (primary) monitor.
-unsafe fn front_maximized() -> bool {
+unsafe fn front_maximized(fg: HWND) -> bool {
     use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
     unsafe {
-        let fg = GetForegroundWindow();
-        if fg.is_invalid() || !IsZoomed(fg).as_bool() {
-            return false;
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        if pid == std::process::id() {
+        if !IsZoomed(fg).as_bool() {
             return false;
         }
         let primary = MonitorFromPoint(windows::Win32::Foundation::POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -291,20 +342,23 @@ pub fn restore_foreground(notch: HWND) {
 pub fn stop() {
     let h = WATCHER.swap(0, Ordering::SeqCst);
     if h != 0 {
-        unsafe {
-            SendMessageW(HWND(h as _), WM_CLOSE, None, None);
+        // Bounded: if the watcher is itself waiting on this thread, quitting
+        // must not hang, and the taskbar still has to come back.
+        let sent = unsafe { SendMessageTimeoutW(HWND(h as _), WM_CLOSE, WPARAM(0), LPARAM(0), SMTO_NORMAL, 5000, None) };
+        if sent.0 == 0 {
+            if crate::taskbar::is_hidden() {
+                crate::taskbar::restore();
+            }
+            crate::taskbar::apply_autohide(false);
+            crate::dock::clear();
         }
     }
 }
 
 /// Foreground window covers its whole monitor and isn't the desktop/taskbar.
-unsafe fn really_fullscreen() -> bool {
+unsafe fn really_fullscreen(fg: HWND) -> bool {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     unsafe {
-        let fg = GetForegroundWindow();
-        if fg.is_invalid() {
-            return false;
-        }
         let mut buf = [0u16; 64];
         let n = GetClassNameW(fg, &mut buf) as usize;
         let class = String::from_utf16_lossy(&buf[..n]);
@@ -354,7 +408,7 @@ fn set_wall_hooks(on: bool) {
     // Foreground..minimize-end, show/hide, and location (maximize, move).
     for (a, b) in [
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND),
-        (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
+        (EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER),
         (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
     ] {
         let h = unsafe { SetWinEventHook(a, b, None, Some(on_window_change), 0, 0, WINEVENT_OUTOFCONTEXT) };
@@ -511,6 +565,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 notch::place(&win);
             }
             crate::wdock::reposition();
+            crate::wallpaper::ensure();
+            recheck_fullscreen();
             LRESULT(0)
         }
         WM_TASKBAR_MSG => {
@@ -553,13 +609,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SET_VOICE_MSG => LRESULT(crate::voice::apply(hwnd) as isize),
         m if m == crate::taskbar::taskbar_created_msg() => {
+            // Wisp also sends this message itself, to have apps re-add their
+            // tray icons. Doing all the work below then would keep this thread
+            // busy just as those icons arrive, and most of them got lost: only
+            // act when the taskbar belongs to a new Explorer.
+            let pid = crate::dock::explorer_pid().unwrap_or(0);
+            if EXPLORER.swap(pid, Ordering::SeqCst) == pid {
+                return LRESULT(0);
+            }
             // Explorer restarted: hide its new taskbar again (Wisp dock), and
             // the add-on goes back in (restyled taskbar, tray relay).
+            reset_appbar(); // the new Explorer doesn't know our reserved strip
             if crate::taskbar::is_hidden() {
                 crate::taskbar::hide();
                 crate::wdock::reposition();
+            } else {
+                crate::taskbar::apply_autohide(crate::taskbar::autohide_wanted());
             }
             crate::dock::on_taskbar_created();
+            crate::wallpaper::ensure(); // it was destroyed with the old desktop
             LRESULT(0)
         }
         WM_HOTKEY if wp.0 as i32 == crate::launcher::HOTKEY_ID => {
@@ -568,11 +636,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
-            // Battery % or charger changed.
-            if let Some(app) = APP.get() {
-                use tauri::Emitter;
-                let _ = app.emit_to(notch::LABEL, "power-status", ());
+        WM_POWERBROADCAST if matches!(wp.0 as u32, PBT_APMPOWERSTATUSCHANGE | PBT_APMRESUMEAUTOMATIC) => {
+            // Charger changed, or the PC woke up (the battery and clock moved on).
+            power_changed();
+            if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC {
+                crate::wallpaper::ensure();
             }
             LRESULT(1)
         }
@@ -581,6 +649,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let value = s.Data[0];
             if s.PowerSetting == GUID_ACDC_POWER_SOURCE {
                 crate::wallpaper::set_battery(value != 0);
+            } else if s.PowerSetting == GUID_BATTERY_PERCENT {
+                power_changed();
             } else if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
                 crate::wallpaper::set_display_off(value == 0);
             } else if s.PowerSetting == GUID_VIDEO_BRIGHTNESS {
@@ -597,6 +667,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 WTS_SESSION_LOCK => crate::wallpaper::set_locked(true),
                 WTS_SESSION_UNLOCK => {
                     crate::wallpaper::set_locked(false);
+                    crate::wallpaper::ensure();
+                    power_changed();
                     crate::lively::unlocked();
                 }
                 _ => {}
@@ -609,6 +681,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER if wp.0 == WALL_TIMER => {
             let _ = unsafe { KillTimer(Some(hwnd), WALL_TIMER) };
+            crate::wallpaper::ensure();
             crate::wallpaper::check_covered();
             LRESULT(0)
         }

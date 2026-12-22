@@ -11,6 +11,7 @@ mod notch;
 mod notes;
 mod plugins;
 mod power;
+mod privacy;
 mod settings;
 mod shelf;
 mod startup;
@@ -85,6 +86,8 @@ pub fn run() {
             notch::notch_theme,
             notch::notch_set_theme,
             notch::notch_glass,
+            notch::notch_away,
+            notch::cursor_at,
             notch::notch_hide_maximized,
             notch::notch_set_hide_maximized,
             theme::theme_wall_pixels,
@@ -122,6 +125,8 @@ pub fn run() {
             wdock::wdock_start,
             wdock::wdock_taskbar_pins,
             wdock::wdock_slots,
+            wdock::wdock_preview_show,
+            wdock::wdock_preview_hide,
             tray::notch_tray,
             tray::notch_tray_click,
             clipboard::clipboard_list,
@@ -166,6 +171,13 @@ pub fn run() {
             plugins::plugins_run,
             plugins::plugins_open_folder,
             settings::open_settings,
+            settings::open_welcome,
+            settings::close_welcome,
+            privacy::privacy_get,
+            privacy::privacy_enabled,
+            privacy::privacy_set,
+            launcher::launcher_paste,
+            launcher::launcher_snap,
             wallpaper::wall_state,
             wallpaper::wall_current,
             wallpaper::wall_set_options,
@@ -189,6 +201,10 @@ pub fn run() {
             files::init(app.handle());
             plugins::init(app.handle());
             lively::init(app.handle());
+            privacy::init(app.handle());
+            if settings::first_run() {
+                settings::welcome(app.handle());
+            }
             watcher::start(app.handle().clone());
             wdock::init(app.handle());
             wallpaper::init(app.handle());

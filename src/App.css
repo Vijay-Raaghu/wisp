@@ -40,6 +40,10 @@ body,
   clip-path: inset(6px 145px 248px 145px round 16px);
   transition: clip-path 240ms var(--ease);
 }
+/* On glass the grey battery figure all but disappeared. */
+.notch.glass .pill-battery {
+  color: color-mix(in srgb, var(--fg) 85%, transparent);
+}
 /* Notch themes (Settings -> Notch). Glass: cards turn see-through so the
    blur shows; light themes: dark text. */
 .notch.glass {
@@ -54,6 +58,11 @@ body,
   --card: rgba(255, 255, 255, 0.5);
   --btn: rgba(0, 0, 0, 0.07);
   --btn-hover: rgba(0, 0, 0, 0.12);
+}
+/* Stepped aside for a maximized or fullscreen window: above the screen edge.
+   Resting the mouse on the top edge slides it back in, like the taskbar. */
+.notch.away {
+  clip-path: inset(-34px 145px 288px 145px round 16px);
 }
 .notch.open {
   clip-path: inset(6px 10px 0 10px round 24px);
@@ -1830,4 +1839,90 @@ ul {
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+}
+
+/* Lyrics: takes the timer's row while it's on */
+.icon-btn.ghost.on {
+  color: var(--accent);
+}
+.lyrics {
+  grid-column: 1 / -1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 14px;
+  -webkit-mask-image: linear-gradient(transparent, #000 26%, #000 70%, transparent);
+  mask-image: linear-gradient(transparent, #000 26%, #000 70%, transparent);
+}
+.lyrics ol {
+  list-style: none;
+  margin: 0;
+  padding: 52px 0;
+}
+.lyrics li {
+  height: 30px;
+}
+.lyrics li button {
+  width: 100%;
+  height: 30px;
+  padding: 0;
+  background: none;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg);
+  opacity: 0.38;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 200ms ease-out;
+}
+.lyrics li button:disabled {
+  opacity: 0.38;
+}
+.lyrics li.past button {
+  opacity: 0.22;
+}
+.lyrics li.on button {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .lyrics li button:hover:not(:disabled) {
+    background: none;
+    opacity: 0.8;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lyrics ol {
+    transition: translate 320ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+.lyrics.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--muted);
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.lyrics.empty small {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+/* Camera (green) and microphone (orange) in use, like a phone's */
+.in-use {
+  display: inline-flex;
+  gap: 4px;
+  flex: none;
+}
+.in-use i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff9f0a;
+}
+.in-use i.cam {
+  background: #30d158;
 }

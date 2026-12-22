@@ -43,7 +43,7 @@
   }
 }
 .tucked .dk-pill {
-  translate: 0 calc(100% + var(--bottom) + 4px);
+  translate: 0 calc(100% + var(--bottom) + var(--pad) + 4px); /* the pill reaches --pad above its icons */
 }
 .dk-edge {
   position: fixed;
@@ -205,7 +205,7 @@
 
 .dk-menu {
   position: fixed;
-  bottom: calc(var(--bottom) + var(--base) + var(--pad) * 2 + 10px);
+  bottom: calc(var(--bottom) + var(--base) * 1.9 + var(--pad) * 2 + 4px); /* clear of a magnified icon */
   transform: translateX(-50%);
   transform-origin: 50% 100%;
   min-width: 200px;
@@ -283,4 +283,77 @@
   height: 1px;
   margin: 4px 6px;
   background: var(--menu-hover);
+}
+
+/* Live window previews over an icon. The pictures are drawn by Windows on top
+   of .dk-pv-pic; clear of the icons at their biggest (1.9x). */
+.dk-previews {
+  position: fixed;
+  bottom: calc(var(--bottom) + var(--base) * 1.9 + var(--pad) * 2 + 6px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--menu);
+  color: var(--fg);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.3),
+    0 10px 30px rgba(0, 0, 0, 0.35);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dk-previews {
+    animation: dk-pv-in 120ms ease-out both;
+  }
+}
+@keyframes dk-pv-in {
+  from {
+    opacity: 0;
+  }
+}
+.dk-pv {
+  position: relative;
+  width: 172px;
+  padding: 4px;
+  border-radius: 8px; /* 16 outer - 8 padding */
+}
+.dk-pv.on {
+  background: var(--menu-hover);
+}
+.dk-root .dk-pv-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  color: inherit;
+}
+.dk-pv-title {
+  display: block;
+  height: 20px;
+  line-height: 20px;
+  padding: 0 24px 0 4px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dk-pv-pic {
+  display: grid;
+  place-items: center;
+  height: 100px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.14);
+  font-size: 11.5px;
+  opacity: 0.8;
+}
+.dk-pv > .dk-menu-x {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+@media (hover: hover) {
+  .dk-pv:hover {
+    background: var(--menu-hover);
+  }
 }

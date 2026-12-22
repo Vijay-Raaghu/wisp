@@ -24,11 +24,15 @@ fn build_tap() {
     cmd.args([
         "/nologo", "/std:c++20", "/EHsc", "/O2", "/MT", "/W3", "/permissive-",
         "/DWIN32_LEAN_AND_MEAN", "/DNOMINMAX", "/LD",
+        // Same source = same bytes (no build time inside). The add-on is told
+        // apart by its content, so without this every Wisp update looked like
+        // a new one that Explorer had to swap in.
+        "/Brepro",
     ])
     .arg(&src)
     .arg(format!("/Fo{}\\", out.display()))
     .arg(format!("/Fe{}", out.join("wisp_tap.dll").display()))
-    .args(["/link", "/NOLOGO"]);
+    .args(["/link", "/NOLOGO", "/Brepro"]);
 
     let result = cmd.output().expect("failed to run cl.exe");
     if !result.status.success() {

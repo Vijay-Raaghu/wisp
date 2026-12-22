@@ -14,4 +14,10 @@ export function takeFocus(take: boolean) {
   return invoke("notch_focus", { take }).catch(() => {});
 }
 
+/** Where the mouse is in this window (logical px), and whether the window has focus. */
+export async function cursorAt() {
+  const c = await invoke<[number, number, boolean] | null>("cursor_at").catch(() => null);
+  return c && { x: c[0], y: c[1], focused: c[2] };
+}
+
 export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;

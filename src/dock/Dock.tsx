@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { cursorAt } from "../notch";
 import "./dock.css";
 
 /** Wisp dock: Wisp's own Mac-style dock in place of the Windows taskbar
@@ -29,6 +30,7 @@ interface Options {
   own: boolean;
   autohide: boolean;
   genie: boolean;
+  previews: boolean;
   zoom: boolean;
   theme: Theme & Record<string, unknown>;
 }
@@ -64,6 +66,12 @@ const PAD = 6; // pill padding around the icons
 const BOTTOM = 8; // gap between the pill and the screen edge
 const BOUNCE_MS = 2400;
 const HIDE_DELAY = 600; // auto-hide: wait this long after the mouse leaves
+const PREVIEW_DELAY = 450; // rest on an icon this long to see its windows
+const PREVIEW_NEXT = 120; // moving on to the next icon while one is showing
+const PREVIEW_AWAY = 400;
+const MAX_PREVIEWS = 5;
+const WATCH_MS = 200; // while it's out, how often to check where the mouse is
+const MENU_AWAY = 1600; // an open menu closes when the mouse stays away this long
 const SLIDE_MS = 320; // auto-hide slide, plus a little: the glass follows for this long
 
 const fileName = (p: string) => p.split("\\").pop()?.toLowerCase() ?? "";
@@ -101,6 +109,13 @@ function isLight(hex: string) {
 const sameRects = (a: number[][], b: number[][]) =>
   a.length === b.length && a.every((r, i) => r.every((v, j) => Math.abs(v - b[i][j]) < 0.5));
 
+const PV_W = 188; // one preview, with its gap
+/** Centered over the icon, kept on screen. */
+const previewLeft = (x: number, n: number) => {
+  const half = (n * PV_W + 8) / 2;
+  return Math.min(Math.max(x, half + 8), window.innerWidth - half - 8);
+};
+
 type Menu = { kind: "app"; key: string; x: number } | { kind: "dock"; x: number };
 
 export default function Dock() {
@@ -120,8 +135,9 @@ export default function Dock() {
   const menuRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const edgeRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState<{ key: string; x: number } | null>(null); // whose windows are showing
   const [shown, setShown] = useState(false); // auto-hide: revealed by the mouse
-  const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const items = useRef<(HTMLElement | null)[]>([]);
   const sizes = useRef<number[]>([]);
   const mouseX = useRef<number | null>(null);
@@ -225,7 +241,7 @@ export default function Dock() {
   /** Tell Rust what is clickable (window region) and where the glass goes. */
   function report(force = false) {
     const rects: number[][] = [];
-    for (const el of [pillRef.current, bgRef.current, labelRef.current, menuRef.current, edgeRef.current]) {
+    for (const el of [pillRef.current, bgRef.current, labelRef.current, menuRef.current, edgeRef.current, previewRef.current]) {
       if (!el) continue;
       const r = el.getBoundingClientRect();
       if (r.width && r.height) rects.push([r.left, r.top, r.width, r.height]);
@@ -236,7 +252,8 @@ export default function Dock() {
     }
     const { glass: on, radius } = cfg.current;
     const bg = bgRef.current?.getBoundingClientRect();
-    const glass = bg && on ? [bg.left, bg.top, bg.width, bg.height] : [0, 0, 0, 0];
+    // Fully tucked away: no glass at all, or its top edge shows as a thin line.
+    const glass = bg && on && bg.top < window.innerHeight - 1 ? [bg.left, bg.top, bg.width, bg.height] : [0, 0, 0, 0];
     if (force || !sameRects([glass], [sent.current.glass])) {
       sent.current.glass = glass;
       invoke("wdock_set_glass", { rect: glass, radius });
@@ -328,6 +345,7 @@ export default function Dock() {
 
   function click(g: Group) {
     setMenu(null);
+    setPreview(null);
     if (!g.windows.length) {
       if (!g.launch) return;
       if (theme?.bounce !== false) {
@@ -375,14 +393,69 @@ export default function Dock() {
     return () => cancelAnimationFrame(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tucked]);
-  const reveal = () => {
-    clearTimeout(hideTimer.current);
-    setShown(true);
-  };
-  const tuckLater = () => {
-    clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setShown(false), HIDE_DELAY);
-  };
+  // While it's out (or a menu is open), check where the mouse really is and
+  // tuck it away once the mouse has left. Waiting for the page's own
+  // mouse-leave left it stuck whenever the mouse touched the bottom edge
+  // beside the dock and never went over it. Stops as soon as it's tucked.
+  const watching = (!!opts?.autohide && shown) || !!menu || !!preview;
+  useEffect(() => {
+    if (!watching) return;
+    let gone = 0;
+    let left = 0; // how long the mouse has been off both the icons and the previews
+    const inside = (el: HTMLElement | null, x: number, y: number, down = 6) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + down;
+    };
+    const id = setInterval(async () => {
+      const c = await cursorAt();
+      if (!c) return;
+      const bottom = window.innerHeight;
+      const onDock = inside(pillRef.current, c.x, c.y, bottom) || inside(previewRef.current, c.x, c.y, 60);
+      left = onDock ? 0 : left + WATCH_MS;
+      if (left >= PREVIEW_AWAY) setPreview(null);
+      const over =
+        onDock ||
+        inside(menuRef.current, c.x, c.y, 16) ||
+        (c.y >= bottom - 3 && c.y <= bottom + 1 && c.x >= 0 && c.x <= window.innerWidth); // still on the edge
+      gone = over ? 0 : gone + WATCH_MS;
+      if (over) return;
+      mouseX.current = null; // the zoom settles even if the leave event was lost
+      kick();
+      if (menu) {
+        if (gone >= MENU_AWAY) setMenu(null);
+      } else if (gone >= HIDE_DELAY) setShown(false);
+    }, WATCH_MS);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watching, !!menu]);
+
+  // Resting on an app's icon shows its windows, live.
+  useEffect(() => {
+    if (opts?.previews === false || menu || tucked) return setPreview(null);
+    if (!hover) return;
+    if (!groupsRef.current.find((g) => g.key === hover)?.windows.length) return setPreview(null);
+    const t = setTimeout(
+      () => {
+        const r = items.current.find((el) => el?.dataset.key === hover)?.getBoundingClientRect();
+        if (r) setPreview({ key: hover, x: r.left + r.width / 2 });
+      },
+      preview ? PREVIEW_NEXT : PREVIEW_DELAY,
+    );
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hover, !!menu, tucked, opts?.previews]);
+  const previewWins = (preview && groups.find((g) => g.key === preview.key)?.windows.slice(0, MAX_PREVIEWS)) || [];
+  const previewIds = previewWins.map((w) => w.hwnd).join();
+  // Windows draws each live picture straight into its slot.
+  useLayoutEffect(() => {
+    const slots = [...(previewRef.current?.querySelectorAll<HTMLElement>("[data-hwnd]") ?? [])].map((el) => {
+      const r = el.getBoundingClientRect();
+      return [Number(el.dataset.hwnd), [r.left, r.top, r.width, r.height]];
+    });
+    if (slots.length) invoke("wdock_preview_show", { slots });
+    else invoke("wdock_preview_hide");
+  }, [previewIds, preview?.x]);
 
   if (!opts) return null;
   const light = isLight(theme!.tint) && theme!.alpha >= 0.25;
@@ -396,7 +469,7 @@ export default function Dock() {
   const menuGroup = menu?.kind === "app" ? groups.find((g) => g.key === menu.key) : undefined;
   const hoverGroup = hover ? groups.find((g) => g.key === hover) : undefined;
   const labelText =
-    menu || !hover ? null : hover === "__start" ? "Start" : hoverGroup ? (hoverGroup.windows.length === 1 ? hoverGroup.windows[0].title : appName(hoverGroup)) : null;
+    menu || !hover || previewWins.length ? null : hover === "__start" ? "Start" : hoverGroup ? (hoverGroup.windows.length === 1 ? hoverGroup.windows[0].title : appName(hoverGroup)) : null;
   const firstRunning = groups.findIndex((g) => !g.pinned);
   const menuLeft = (x: number) => Math.min(Math.max(x, 130), window.innerWidth - 130);
 
@@ -405,6 +478,33 @@ export default function Dock() {
       {labelText && (
         <div ref={labelRef} className="dk-label" data-for={hover!}>
           {labelText}
+        </div>
+      )}
+
+      {previewWins.length > 0 && (
+        <div ref={previewRef} className="dk-previews" style={{ left: previewLeft(preview!.x, previewWins.length) }}>
+          {previewWins.map((w) => (
+            <div key={w.hwnd} className={`dk-pv${w.hwnd === active ? " on" : ""}`}>
+              <button
+                className="dk-pv-open"
+                aria-label={w.title}
+                onClick={() => {
+                  setPreview(null);
+                  invoke("wdock_activate", { hwnd: w.hwnd });
+                }}
+              >
+                <span className="dk-pv-title">{w.title}</span>
+                <span className="dk-pv-pic" data-hwnd={w.hwnd}>
+                  {w.minimized ? "Minimized" : ""}
+                </span>
+              </button>
+              <button className="dk-menu-x" aria-label={`Close ${w.title}`} title="Close window" onClick={() => invoke("wdock_close", { hwnd: w.hwnd })}>
+                <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden>
+                  <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
@@ -481,13 +581,12 @@ export default function Dock() {
         </div>
       )}
 
-      {tucked && <div ref={edgeRef} className="dk-edge" onPointerEnter={reveal} aria-hidden />}
+      {tucked && <div ref={edgeRef} className="dk-edge" onPointerEnter={() => setShown(true)} aria-hidden />}
       <div
         ref={pillRef}
         className="dk-pill"
         role="toolbar"
         aria-label="Wisp dock"
-        onPointerEnter={() => clearTimeout(hideTimer.current)}
         onPointerMove={(e) => {
           if (tucked) return;
           mouseX.current = e.clientX;
@@ -496,8 +595,8 @@ export default function Dock() {
         onPointerLeave={() => {
           mouseX.current = null;
           kick();
-          if (opts.autohide) tuckLater();
         }}
+        onTransitionEnd={(e) => e.target === e.currentTarget && report(true)}
         onContextMenu={(e) => {
           if ((e.target as HTMLElement).closest(".dk-item")) return;
           setMenu(menu?.kind === "dock" ? null : { kind: "dock", x: e.clientX });
