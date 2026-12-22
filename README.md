@@ -39,6 +39,14 @@ In PowerShell: `Get-FileHash .\Wisp_0.2.4_x64-setup.exe`
 
 Windows Settings → Apps → Installed apps → **Wisp** → Uninstall. The uninstaller puts the normal taskbar back. Quitting Wisp (tray icon → Quit Wisp) also restores the taskbar right away.
 
+## Found a bug?
+
+Email [vijayraghavendram9164@gmail.com](mailto:vijayraghavendram9164@gmail.com?subject=Wisp%20bug) or [open an issue](https://github.com/Vijay-Raaghu/wisp/issues). It helps to include:
+
+- what you did, and what happened instead
+- your Wisp version (Settings → About Wisp) and Windows version (press Win+R, type `winver`)
+- a screenshot, if it's something you can see (hide anything private first)
+
 ## Privacy
 
 Everything stays on your PC. Wisp has no accounts, ads or telemetry. Nothing goes online unless you turn it on: weather sends the city you type to [Open-Meteo](https://open-meteo.com), lyrics send the song's title, artist and length to [LRCLIB](https://lrclib.net), and the update check asks GitHub for the latest version. Launcher plugins that open websites use your normal browser.
