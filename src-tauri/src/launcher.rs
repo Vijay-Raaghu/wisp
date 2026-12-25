@@ -577,30 +577,117 @@ pub(crate) fn exe_of(hwnd: HWND) -> String {
     }
 }
 
-unsafe extern "system" fn collect(hwnd: HWND, lp: LPARAM) -> BOOL {
+/// On screen (not hidden, not on another desktop) and not a tool window.
+fn on_taskbar(hwnd: HWND) -> bool {
     unsafe {
-        let out = &mut *(lp.0 as *mut Vec<Win>);
-        if !IsWindowVisible(hwnd).as_bool() || GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
-            return TRUE;
-        }
         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        if ex & WS_EX_TOOLWINDOW.0 != 0 {
-            return TRUE;
+        if !IsWindowVisible(hwnd).as_bool() || ex & (WS_EX_TOOLWINDOW.0 | WS_EX_APPWINDOW.0) == WS_EX_TOOLWINDOW.0 {
+            return false;
         }
         let mut cloaked = 0u32;
         let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut c_void, 4);
-        if cloaked != 0 {
+        cloaked == 0
+    }
+}
+
+/// The window this one belongs to (a dialog's app window), if any.
+fn owner(hwnd: HWND) -> Option<HWND> {
+    unsafe { GetWindow(hwnd, GW_OWNER) }.ok().filter(|o| !o.is_invalid())
+}
+
+/// Belongs to another window and is reached through that one. An error
+/// message whose owner is invisible has nothing else to click, so it counts
+/// as a window of its own (as does anything that asks for a taskbar button).
+fn attached(hwnd: HWND) -> bool {
+    let Some(first) = owner(hwnd) else { return false };
+    let (ex, style) = unsafe { (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32, GetWindowLongW(hwnd, GWL_STYLE) as u32) };
+    if ex & WS_EX_APPWINDOW.0 != 0 {
+        return false;
+    }
+    if style & WS_CAPTION.0 != WS_CAPTION.0 {
+        return true; // a menu, tooltip or drop-down
+    }
+    std::iter::successors(Some(first), |&h| owner(h)).take(16).any(on_taskbar)
+}
+
+/// Which of `listed` a window belongs to: itself, or the app window behind a dialog.
+pub(crate) fn listed_for(hwnd: HWND, listed: &[isize]) -> Option<isize> {
+    std::iter::successors(Some(hwnd), |&h| owner(h)).take(16).map(|h| h.0 as isize).find(|h| listed.contains(h))
+}
+
+/// Focus a window, or the message it's waiting on: with an error or a
+/// "save changes?" open, the window behind it takes no clicks.
+pub(crate) fn bring_forward(hwnd: HWND) {
+    unsafe {
+        let popup = GetLastActivePopup(hwnd);
+        let target = if !popup.is_invalid() && IsWindowVisible(popup).as_bool() { popup } else { hwnd };
+        let _ = SetForegroundWindow(target);
+    }
+}
+
+/// The app's own name from its exe ("Google Chrome"), else the file name.
+fn app_name(exe: &str) -> String {
+    file_description(exe)
+        .or_else(|| Some(std::path::Path::new(exe).file_stem()?.to_string_lossy().into_owned()))
+        .unwrap_or_default()
+}
+
+fn file_description(exe: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    let path = HSTRING::from(exe);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(&path, None, size, data.as_mut_ptr() as *mut c_void).ok()?;
+        let (mut at, mut len) = (std::ptr::null_mut::<c_void>(), 0u32);
+        // The text is stored per language; use the first one.
+        if !VerQueryValueW(data.as_ptr() as *const c_void, w!("\\VarFileInfo\\Translation"), &mut at, &mut len).as_bool() || len < 4 {
+            return None;
+        }
+        let lang = (at as *const [u16; 2]).read_unaligned();
+        let key = HSTRING::from(format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", lang[0], lang[1]));
+        if !VerQueryValueW(data.as_ptr() as *const c_void, &key, &mut at, &mut len).as_bool() || len == 0 {
+            return None;
+        }
+        let text = String::from_utf16_lossy(std::slice::from_raw_parts(at as *const u16, len as usize));
+        let text = text.trim_end_matches('\0').trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+}
+
+unsafe extern "system" fn collect(hwnd: HWND, lp: LPARAM) -> BOOL {
+    unsafe {
+        let out = &mut *(lp.0 as *mut Vec<Win>);
+        if !on_taskbar(hwnd) || attached(hwnd) {
             return TRUE;
         }
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         let mut buf = [0u16; 256];
         let n = GetWindowTextW(hwnd, &mut buf) as usize;
-        let title = String::from_utf16_lossy(&buf[..n]);
-        if title.is_empty() || title == "Program Manager" {
+        let mut title = String::from_utf16_lossy(&buf[..n]);
+        if title == "Program Manager" {
             return TRUE;
         }
         let exe = exe_of(hwnd);
         if exe.to_ascii_lowercase().ends_with("\\wisp.exe") {
             return TRUE;
+        }
+        // Some real windows have no title (installer splash screens). The
+        // Windows taskbar shows them under the app's name. Helper windows
+        // without one, and Explorer's own pop-ups, stay out.
+        if title.trim().is_empty() {
+            let mut r = RECT::default();
+            let empty = GetWindowRect(hwnd, &mut r).is_err() || r.right <= r.left || r.bottom <= r.top;
+            if empty || ex & (WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 || exe.to_ascii_lowercase().ends_with("\\explorer.exe") {
+                return TRUE;
+            }
+            title = app_name(&exe);
+            if title.is_empty() {
+                return TRUE;
+            }
         }
         // Store / packaged apps (hosted by ApplicationFrameHost, or running
         // from WindowsApps like WhatsApp): their exe has no usable icon, so
@@ -629,7 +716,7 @@ pub fn launcher_focus_window(window: WebviewWindow, hwnd: i64) {
         if IsIconic(target).as_bool() {
             let _ = ShowWindow(target, SW_RESTORE);
         }
-        let _ = SetForegroundWindow(target);
+        bring_forward(target);
     }
     hide(&window);
 }
@@ -744,4 +831,58 @@ pub async fn launcher_snap(window: WebviewWindow, area: [f64; 4]) -> Result<(), 
         let _ = SetForegroundWindow(h);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A window without a title (an installer's splash) is listed under its
+    /// app's name; one that can't be activated is a helper and isn't.
+    #[test]
+    fn untitled_windows() {
+        let make = |ex| unsafe {
+            CreateWindowExW(ex, w!("Static"), w!(""), WS_POPUP | WS_VISIBLE, 40, 40, 120, 60, None, None, None, None).unwrap()
+        };
+        let (splash, helper) = (make(WS_EX_TOPMOST), make(WS_EX_NOACTIVATE));
+        let all = launcher_windows();
+        for w in &all {
+            println!("{} | {}", w.exe.rsplit('\\').next().unwrap_or(""), if w.title.is_empty() { "NO TITLE" } else { "has a name" });
+        }
+        let find = |h: HWND| all.iter().find(|w| w.hwnd == h.0 as i64);
+        assert!(find(splash).is_some_and(|w| !w.title.is_empty()));
+        assert!(find(helper).is_none());
+        for h in [splash, helper] {
+            let _ = unsafe { DestroyWindow(h) };
+        }
+        assert!(all.iter().all(|w| !w.title.trim().is_empty()));
+        assert_eq!(app_name("C:\\nowhere\\Some App.exe"), "Some App");
+        assert_eq!(app_name("C:\\Windows\\System32\\notepad.exe"), "Notepad");
+    }
+
+    /// An error message is on its own when its app has no window to click,
+    /// and is reached through the app's window when there is one.
+    #[test]
+    fn error_messages() {
+        let make = |title, style, owner| unsafe {
+            CreateWindowExW(Default::default(), w!("Static"), title, style, 40, 40, 160, 90, owner, None, None, None).unwrap()
+        };
+        let dialog = WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU;
+        let hidden = make(w!("hidden app"), WS_OVERLAPPED, None);
+        let lost = make(w!("Error"), dialog, Some(hidden));
+        let nested = make(w!("Error 2"), dialog, Some(lost));
+        let tip = make(w!("tip"), WS_POPUP | WS_VISIBLE, Some(hidden));
+        let app = make(w!("app"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, None);
+        let error = make(w!("Error"), dialog, Some(app));
+        let ids: Vec<isize> = launcher_windows().iter().map(|w| w.hwnd as isize).collect();
+        let on = |h: HWND| ids.contains(&(h.0 as isize));
+        assert!(on(lost), "message with a hidden owner");
+        assert!(on(app));
+        assert!(!on(hidden) && !on(nested) && !on(tip) && !on(error));
+        assert_eq!(listed_for(error, &ids), Some(app.0 as isize));
+        assert_eq!(listed_for(nested, &ids), Some(lost.0 as isize));
+        for h in [error, app, tip, nested, lost, hidden] {
+            let _ = unsafe { DestroyWindow(h) };
+        }
+    }
 }

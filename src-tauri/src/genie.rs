@@ -607,7 +607,7 @@ fn on_timer(s: &mut State, id: usize) {
 fn finish_restore(h: HWND) {
     unsafe {
         let _ = ShowWindow(h, SW_RESTORE);
-        let _ = SetForegroundWindow(h);
+        crate::launcher::bring_forward(h);
     }
 }
 

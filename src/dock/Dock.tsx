@@ -290,15 +290,17 @@ export default function Dock() {
       }
       const cur = sizes.current[i] ?? base;
       const next = Math.abs(target - cur) < 0.25 ? target : cur + (target - cur) * EASE;
-      if (next !== target) moving = true;
+      // Growing icons push each other along, so go on until none of them changes.
+      if (next !== target || Math.abs(next - cur) > 0.05) moving = true;
       sizes.current[i] = next;
       el.style.setProperty("--s", `${next}px`);
     });
     setHover(best < base ? nearest : null);
     placeLabel();
     report();
-    if (moving || mx !== null) raf.current = requestAnimationFrame(frame);
-    else reportSlots();
+    // With the mouse resting on the dock this stops too; the next move starts it again.
+    if (moving) raf.current = requestAnimationFrame(frame);
+    else if (mx === null) reportSlots();
   }
 
   /** Genie: where each window's icon is, once the dock is at rest. */
@@ -335,7 +337,8 @@ export default function Dock() {
   useEffect(() => report(true), [radius, theme?.glass]); // eslint-disable-line react-hooks/exhaustive-deps
   // New windows (even in an existing group): tell the genie where they'd land.
   useEffect(() => {
-    if (!raf.current) reportSlots();
+    if (mouseX.current !== null) kick();
+    else if (!raf.current) reportSlots();
   }, [groups]); // eslint-disable-line react-hooks/exhaustive-deps
   // The label just mounted: put it over its icon before it paints.
   useLayoutEffect(() => {
