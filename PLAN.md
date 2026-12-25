@@ -365,6 +365,13 @@ Added (what competing apps have that Wisp didn't):
 - An Explorer that has been running a long time refuses the new add-on until it's restarted (or signing out); a fresh one took it at once.
 - Checked on the real taskbar in 0.2.3: three separate pieces, the glass grows when an app opens, the bar tucked away 3 of 3 times after a flash, idle 0.04 % CPU for all Wisp processes.
 
+### 0.2.5: windows missing from the Wisp dock (2026-12-25)
+- [x] Installers and other windows without a title were left out (seen with Wispr Flow's installer). They're now listed under their app's name, like on the Windows taskbar; invisible helper windows and Explorer's pop-ups still aren't. Unit test, and the real installer window is found.
+- [x] Error messages whose app has no visible window were left out, because they're attached to an invisible one. They now get their own icon. Unit test.
+- [x] Clicking an app that's waiting on a message brings that message forward instead of the blocked window behind it, and doesn't minimize it. Tested in the installed 0.2.5 with real clicks: 5 of 5 brought up the right window (app with an error twice in a row, error with a hidden owner, untitled window).
+- [x] The dock redrew every frame for as long as the mouse rested on it. It now stops once the icons have settled and starts again when the mouse moves.
+- Idle, all Wisp processes, installed 0.2.5 (12 s, windows open, mouse off the dock): 0.02 % CPU, 426 MB private memory (205 MB of it the WebView2 graphics process). With the mouse resting on the dock, the dock's own page went from 0.2-1.4 % to about 0.1 %; everything together from 1.1-3.1 % to 0.98 %, with the desktop and its live wallpaper showing in the second reading.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.
