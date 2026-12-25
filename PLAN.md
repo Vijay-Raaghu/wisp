@@ -372,6 +372,10 @@ Added (what competing apps have that Wisp didn't):
 - [x] The dock redrew every frame for as long as the mouse rested on it. It now stops once the icons have settled and starts again when the mouse moves.
 - Idle, all Wisp processes, installed 0.2.5 (12 s, windows open, mouse off the dock): 0.02 % CPU, 426 MB private memory (205 MB of it the WebView2 graphics process). With the mouse resting on the dock, the dock's own page went from 0.2-1.4 % to about 0.1 %; everything together from 1.1-3.1 % to 0.98 %, with the desktop and its live wallpaper showing in the second reading.
 
+### 0.2.6: Wisp's own icon in the Wisp dock (2026-12-25)
+- [x] Settings and Welcome were left out of the dock with the notch, launcher and dock windows. They now show with Wisp's icon, count as in front, and minimize like any app. A pinned Wisp opens Settings. Tested in the installed 0.2.6 with real clicks on Settings: 6 of 6 (focus, minimize, restore, over another app, open from the pin).
+- [x] A minimized Settings kept playing the GIFs in the wallpaper library: 0.59 % CPU for all of Wisp. Its page now rests while minimized: 0.08 % (12 s, installed 0.2.6, Settings minimized, mouse off the dock), and it's drawn right when it comes back.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

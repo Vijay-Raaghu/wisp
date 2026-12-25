@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const LABEL: &str = "settings";
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -85,12 +85,33 @@ pub const WELCOME: &str = "welcome";
 /// Shown once on a new PC: pick a taskbar style and a look. Nothing on the PC
 /// changes until something is picked.
 pub fn welcome(app: &AppHandle) {
-    let _ = WebviewWindowBuilder::new(app, WELCOME, WebviewUrl::default())
+    let win = WebviewWindowBuilder::new(app, WELCOME, WebviewUrl::default())
         .title("Welcome to Wisp")
         .inner_size(640.0, 600.0)
         .min_inner_size(480.0, 480.0)
         .center()
         .build();
+    if let Ok(w) = win {
+        rest_when_minimized(&w);
+    }
+}
+
+/// A minimized window's page still draws (a GIF in the wallpaper library
+/// keeps playing): tell WebView2 it's hidden until the window is back.
+fn rest_when_minimized(win: &WebviewWindow) {
+    let w = win.clone();
+    let resting = std::sync::atomic::AtomicBool::new(false);
+    win.on_window_event(move |e| {
+        if !matches!(e, tauri::WindowEvent::Resized(_)) {
+            return;
+        }
+        let min = w.is_minimized().unwrap_or(false);
+        if resting.swap(min, std::sync::atomic::Ordering::SeqCst) != min {
+            let _ = w.with_webview(move |wv| unsafe {
+                let _ = wv.controller().SetIsVisible(!min);
+            });
+        }
+    });
 }
 
 #[tauri::command]
@@ -117,12 +138,15 @@ pub fn open(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    let _ = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
+    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
         .title("Wisp settings")
         .inner_size(600.0, 680.0)
         .min_inner_size(480.0, 480.0)
         .center()
         .build();
+    if let Ok(w) = win {
+        rest_when_minimized(&w);
+    }
 }
 
 #[tauri::command]

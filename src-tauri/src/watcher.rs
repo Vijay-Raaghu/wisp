@@ -36,6 +36,8 @@ static WATCHER: AtomicIsize = AtomicIsize::new(0);
 static PREV_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 /// The Explorer that owns the taskbar (its process id).
 static EXPLORER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Wisp's Settings or Welcome window while it's in front, else 0.
+static OUR_FRONT: AtomicIsize = AtomicIsize::new(0);
 static BEFORE_US: AtomicIsize = AtomicIsize::new(0);
 static US_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -167,6 +169,9 @@ unsafe extern "system" fn on_foreground(
     if pid == std::process::id() {
         BEFORE_US.store(PREV_FOREGROUND.load(Ordering::SeqCst), Ordering::SeqCst);
         US_AT.store(now_ms(), Ordering::SeqCst);
+        if crate::launcher::normal_window(hwnd) {
+            OUR_FRONT.store(hwnd.0 as isize, Ordering::SeqCst);
+        }
         return;
     }
     // Never hand focus back to the taskbar.
@@ -175,6 +180,7 @@ unsafe extern "system" fn on_foreground(
     let class = String::from_utf16_lossy(&buf[..n]);
     if class != "Shell_TrayWnd" && class != "Shell_SecondaryTrayWnd" {
         PREV_FOREGROUND.store(hwnd.0 as isize, Ordering::SeqCst);
+        OUR_FRONT.store(0, Ordering::SeqCst);
     }
     watch_fullscreen(pid);
 }
@@ -493,6 +499,15 @@ unsafe extern "system" fn on_dock_change(
 /// The last app (not Wisp) that had focus.
 pub fn prev_foreground() -> isize {
     PREV_FOREGROUND.load(Ordering::SeqCst)
+}
+
+/// The window in front as the dock shows it: like prev_foreground, but
+/// Wisp's Settings counts too.
+pub fn dock_front() -> isize {
+    match OUR_FRONT.load(Ordering::SeqCst) {
+        0 => prev_foreground(),
+        h => h,
+    }
 }
 
 pub fn appbar_data(hwnd: HWND) -> APPBARDATA {

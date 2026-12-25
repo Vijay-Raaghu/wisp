@@ -1,6 +1,6 @@
 [package]
 name = "wisp"
-version = "0.2.5"
+version = "0.2.6"
 description = "Wisp: notch, launcher, live wallpaper and dock for Windows"
 authors = ["Vijay-Raaghu"]
 license = "MIT"
