@@ -95,7 +95,8 @@ function fixMatch(p: Pin): Pin {
 function savePins(pins: Pin[]) {
   localStorage.setItem(PINS_KEY, JSON.stringify(pins));
 }
-function launch(l: Launch) {
+function launch(l: Launch, match: string) {
+  if (match === "wisp.exe") return invoke("open_settings"); // Wisp is running already
   return l.kind === "app" ? invoke("launcher_open_app", { id: l.ref, admin: false }) : invoke("shelf_open", { path: l.ref });
 }
 function rgba(hex: string, a: number) {
@@ -355,7 +356,7 @@ export default function Dock() {
         setLaunching((s) => new Set(s).add(g.key));
         setTimeout(() => setLaunching((s) => new Set([...s].filter((k) => k !== g.key))), BOUNCE_MS);
       }
-      launch(g.launch);
+      launch(g.launch, g.match);
       return;
     }
     // Cycle through a group's windows when it's already in front.
@@ -540,10 +541,10 @@ export default function Dock() {
               role="menuitem"
               onClick={() => {
                 setMenu(null);
-                launch(menuGroup.launch!);
+                launch(menuGroup.launch!, menuGroup.match);
               }}
             >
-              {menuGroup.windows.length ? "New window" : "Open"}
+              {menuGroup.windows.length && menuGroup.match !== "wisp.exe" ? "New window" : "Open"}
             </button>
           )}
           {(menuGroup.pinned || menuGroup.launch) && (

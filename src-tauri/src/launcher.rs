@@ -590,6 +590,12 @@ fn on_taskbar(hwnd: HWND) -> bool {
     }
 }
 
+/// A window you can resize and minimize: of Wisp's own, Settings and Welcome.
+pub(crate) fn normal_window(hwnd: HWND) -> bool {
+    let want = WS_THICKFRAME.0 | WS_MINIMIZEBOX.0;
+    unsafe { GetWindowLongW(hwnd, GWL_STYLE) as u32 & want == want }
+}
+
 /// The window this one belongs to (a dialog's app window), if any.
 fn owner(hwnd: HWND) -> Option<HWND> {
     unsafe { GetWindow(hwnd, GW_OWNER) }.ok().filter(|o| !o.is_invalid())
@@ -672,8 +678,8 @@ unsafe extern "system" fn collect(hwnd: HWND, lp: LPARAM) -> BOOL {
             return TRUE;
         }
         let exe = exe_of(hwnd);
-        if exe.to_ascii_lowercase().ends_with("\\wisp.exe") {
-            return TRUE;
+        if exe.to_ascii_lowercase().ends_with("\\wisp.exe") && !normal_window(hwnd) {
+            return TRUE; // the notch, dock and launcher
         }
         // Some real windows have no title (installer splash screens). The
         // Windows taskbar shows them under the app's name. Helper windows
@@ -881,6 +887,8 @@ mod tests {
         assert!(!on(hidden) && !on(nested) && !on(tip) && !on(error));
         assert_eq!(listed_for(error, &ids), Some(app.0 as isize));
         assert_eq!(listed_for(nested, &ids), Some(lost.0 as isize));
+        // Wisp's Settings has the app's kind of frame; its notch and dock don't.
+        assert!(normal_window(app) && !normal_window(tip) && !normal_window(lost));
         for h in [error, app, tip, nested, lost, hidden] {
             let _ = unsafe { DestroyWindow(h) };
         }

@@ -279,7 +279,7 @@ pub fn wdock_windows() -> DockWindows {
     crate::genie::calm(&ids);
     crate::genie::prune(&ids);
     // With an app's dialog in front, its app is the active one.
-    let front = crate::watcher::prev_foreground();
+    let front = crate::watcher::dock_front();
     let active = crate::launcher::listed_for(HWND(front as *mut _), &ids).unwrap_or(front);
     DockWindows { windows, active: active as i64 }
 }
@@ -306,7 +306,7 @@ pub fn wdock_slots(window: WebviewWindow, slots: Vec<(i64, [f64; 4])>) {
 pub fn wdock_activate(hwnd: i64) {
     let t = HWND(hwnd as *mut _);
     unsafe {
-        let front = HWND(crate::watcher::prev_foreground() as *mut _);
+        let front = HWND(crate::watcher::dock_front() as *mut _);
         let in_front = crate::launcher::listed_for(front, &[hwnd as isize]).is_some();
         if in_front && !IsIconic(t).as_bool() && windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(t).as_bool() {
             let _ = ShowWindow(t, SW_MINIMIZE);
