@@ -146,7 +146,7 @@ body:has(.st),
 }
 .st-tile-size {
   font-size: 11px;
-  color: #6b6b6b;
+  color: var(--muted);
   padding: 0 2px;
   font-variant-numeric: tabular-nums;
 }
@@ -452,4 +452,13 @@ kbd {
 }
 .st-snip-form .st-btn {
   justify-self: start;
+}
+
+/* Selected and focused: the amber ring stays, the focus ring sits around it. */
+.st-tile.on:focus-visible,
+.st-preset.on:focus-visible,
+.st-mode.on:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }

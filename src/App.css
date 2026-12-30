@@ -10,6 +10,17 @@
   --btn: #232323;
   --btn-hover: #2e2e2e;
   --accent: #f5b25a; /* warm amber, used for "on" states */
+  --on-fg: #000; /* text and icons on a --fg fill */
+  --fg-hover: #fff; /* a --fg fill under the mouse */
+  --card-hover: #1b1b1b;
+  --accent-bg: #2a1f10;
+  --accent-bg-hover: #33260f;
+  --field: #0d0d0d;
+  --line: #ffffff24;
+  --track: #ffffff30;
+  --error: #ff9a8a;
+  --hot: #ff6b5a;
+  --on-bg: #2563eb; /* blue "on" fill; white text on it is 5.2:1 */
 }
 
 html,
@@ -50,14 +61,26 @@ body,
   --card: rgba(255, 255, 255, 0.07);
   --btn: rgba(255, 255, 255, 0.1);
   --btn-hover: rgba(255, 255, 255, 0.16);
+  --card-hover: rgba(255, 255, 255, 0.12);
 }
 .notch.light {
   color-scheme: light;
   --fg: #1d1d1f;
-  --muted: #5c5c63;
+  --muted: #505057;
   --card: rgba(255, 255, 255, 0.5);
   --btn: rgba(0, 0, 0, 0.07);
   --btn-hover: rgba(0, 0, 0, 0.12);
+  --accent: #854d00;
+  --on-fg: #fff;
+  --fg-hover: #3a3a3c;
+  --card-hover: rgba(255, 255, 255, 0.75);
+  --accent-bg: #f7e3c4;
+  --accent-bg-hover: #f2d8b0;
+  --field: rgba(255, 255, 255, 0.7);
+  --line: rgba(0, 0, 0, 0.25);
+  --track: rgba(0, 0, 0, 0.2);
+  --error: #a3221a;
+  --hot: #b3261e;
 }
 /* Stepped aside for a maximized or fullscreen window: above the screen edge.
    Resting the mouse on the top edge slides it back in, like the taskbar. */
@@ -239,6 +262,24 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* Inside boxes that clip (tiles, scrolling lists) the ring goes on the inside. */
+.sys-tile button:focus-visible,
+.sys-tray-ico:focus-visible,
+.sys-row-main:focus-visible,
+.shelf-main:focus-visible,
+.clip-main:focus-visible,
+.note-item:focus-visible,
+.walls-item:focus-visible {
+  outline-offset: -2px;
+}
+.sys-tile .sys-tile-main:focus-visible {
+  border-radius: 14px;
+}
+.sys-tile.on button:focus-visible,
+.sys-tile.warn button:focus-visible {
+  outline-color: #fff;
+}
+
 .chip {
   padding: 2px 9px;
   font-size: 12px;
@@ -246,11 +287,11 @@ button:focus-visible {
   color: var(--muted);
 }
 .chip.on {
-  color: #000;
+  color: var(--on-fg);
   background: var(--fg);
 }
 .chip.on:hover:not(:disabled) {
-  background: #fff;
+  background: var(--fg-hover);
 }
 
 .timer-row {
@@ -279,10 +320,10 @@ button:focus-visible {
 }
 .icon-btn.primary {
   background: var(--fg);
-  color: #000;
+  color: var(--on-fg);
 }
 .icon-btn.primary:hover:not(:disabled) {
-  background: #fff;
+  background: var(--fg-hover);
 }
 .presets {
   display: flex;
@@ -306,10 +347,10 @@ button:focus-visible {
 }
 .coffee-btn.on {
   color: var(--accent);
-  background: #2a1f10;
+  background: var(--accent-bg);
 }
 .coffee-btn.on:hover {
-  background: #33260f;
+  background: var(--accent-bg-hover);
 }
 .coffee-label {
   margin-top: 4px;
@@ -446,7 +487,7 @@ button:focus-visible {
   touch-action: none;
 }
 .shelf-main:hover:not(:disabled) {
-  background: #1b1b1b;
+  background: var(--card-hover);
 }
 .shelf-icon {
   position: relative;
@@ -474,7 +515,7 @@ button:focus-visible {
   word-break: break-word;
 }
 .shelf-size {
-  color: #5c5c5c;
+  color: var(--muted);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -522,7 +563,7 @@ button:focus-visible {
 }
 .count {
   margin-left: 4px;
-  color: #5c5c5c;
+  color: var(--muted);
 }
 .empty {
   margin: auto 0;
@@ -600,7 +641,7 @@ ul {
   gap: 8px;
 }
 .clip-main:hover:not(:disabled) {
-  background: #1b1b1b;
+  background: var(--card-hover);
 }
 .clip-main:not(:disabled):active {
   scale: 1;
@@ -713,7 +754,7 @@ ul {
   cursor: text;
 }
 .note-area::placeholder {
-  color: #5c5c5c;
+  color: var(--muted);
 }
 .empty-new {
   margin: auto;
@@ -731,7 +772,7 @@ ul {
   padding: 0 6px 0 12px;
 }
 .saved {
-  color: #5c5c5c;
+  color: var(--muted);
   font-size: 11px;
 }
 .notes-foot-actions {
@@ -767,7 +808,7 @@ ul {
   font-weight: 600;
 }
 .tool-btn:hover:not(:disabled) {
-  background: #1b1b1b;
+  background: var(--card-hover);
 }
 .tool-card {
   flex: none;
@@ -986,7 +1027,7 @@ ul {
   bottom: -2px;
   margin: 0;
   font-size: 11px;
-  color: #ff9a8a;
+  color: var(--error);
   text-align: center;
 }
 
@@ -1050,10 +1091,10 @@ ul {
   font-variant-numeric: tabular-nums;
 }
 .wg-heat.warm {
-  color: #f5b25a;
+  color: var(--accent);
 }
 .wg-heat.hot {
-  color: #ff6b5a;
+  color: var(--hot);
 }
 .wg-date {
   display: flex;
@@ -1105,7 +1146,7 @@ ul {
 }
 .wg-week li.today {
   background: var(--fg);
-  color: #000;
+  color: var(--on-fg);
   font-weight: 600;
 }
 .wg-weather {
@@ -1120,8 +1161,8 @@ ul {
   height: 28px;
   box-sizing: border-box;
   border-radius: 8px;
-  border: 1px solid #ffffff1f;
-  background: #0d0d0d;
+  border: 1px solid var(--line);
+  background: var(--field);
   color: var(--fg);
   font: inherit;
   font-size: 12px;
@@ -1171,6 +1212,10 @@ ul {
 /* The cover's colour fades into the card, darkened so white text stays readable. */
 .media.tinted {
   background: linear-gradient(110deg, color-mix(in srgb, var(--art) 55%, #000) 0%, color-mix(in srgb, var(--art) 22%, var(--card)) 60%, var(--card) 100%);
+}
+/* Light themes: a pale tint, so the dark text stays readable. */
+.notch.light .media.tinted {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--art) 28%, #fff) 0%, color-mix(in srgb, var(--art) 12%, var(--card)) 60%, var(--card) 100%);
 }
 .pill-eq {
   display: inline-flex;
@@ -1244,7 +1289,7 @@ ul {
 .media-progress input::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(to right, var(--fg) var(--p), #ffffff30 var(--p));
+  background: linear-gradient(to right, var(--fg) var(--p), var(--track) var(--p));
 }
 .media-progress input::-webkit-slider-thumb {
   appearance: none;
@@ -1412,10 +1457,12 @@ ul {
   transition: background-color 150ms ease-out;
 }
 .sys-tile.on {
-  background: #2f6df6;
+  background: var(--on-bg);
+  color: #fff;
 }
 .sys-tile.warn {
-  background: #d9443a;
+  background: #c9382e;
+  color: #fff;
 }
 .sys-tile button {
   background: transparent;
@@ -1437,7 +1484,7 @@ ul {
 }
 .sys-tile.on .sys-tile-main:hover:not(:disabled),
 .sys-tile.warn .sys-tile-main:hover:not(:disabled) {
-  background: #ffffff1f;
+  background: rgba(0, 0, 0, 0.12);
 }
 .sys-tile-icon {
   display: grid;
@@ -1470,6 +1517,10 @@ ul {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sys-tile.on .sys-tile-sub,
+.sys-tile.warn .sys-tile-sub {
+  opacity: 1;
 }
 .sys-tile-more {
   position: absolute;
@@ -1509,7 +1560,7 @@ ul {
 }
 .sys-power button.on {
   background: var(--fg);
-  color: #000;
+  color: var(--on-fg);
 }
 .sys-gear {
   width: 30px;
@@ -1531,7 +1582,7 @@ ul {
   margin: 0;
   text-align: center;
   font-size: 11px;
-  color: #ff9a8a;
+  color: var(--error);
 }
 /* ---------- Wi-Fi / Bluetooth lists (drill-in) ---------- */
 .sys-list {
@@ -1623,8 +1674,8 @@ ul {
   height: 28px;
   padding: 0 8px;
   border-radius: 8px;
-  border: 1px solid #ffffff24;
-  background: #0b0b0b;
+  border: 1px solid var(--line);
+  background: var(--field);
   color: var(--fg);
   font: inherit;
   font-size: 12px;
@@ -1636,7 +1687,7 @@ ul {
   font-size: 12px;
 }
 .sys-btn.primary {
-  background: #2f6df6;
+  background: var(--on-bg);
   color: #fff;
 }
 .sys-list-foot {
@@ -1657,7 +1708,7 @@ ul {
   color: var(--fg);
 }
 .sys-error-inline {
-  color: #ff9a8a;
+  color: var(--error);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1683,7 +1734,7 @@ ul {
   transition: translate 150ms ease-out;
 }
 .sys-switch.on {
-  background: #2f6df6;
+  background: var(--on-bg);
 }
 .sys-switch.on span {
   translate: 16px 0;
@@ -1744,6 +1795,12 @@ ul {
 .walls-item.on {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+/* Selected and focused: the amber ring stays, the focus ring sits inside it. */
+.walls-item.on:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 .walls-item.busy {
   opacity: 0.6;
