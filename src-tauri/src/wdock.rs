@@ -64,7 +64,10 @@ fn monitor() -> (RECT, RECT) {
 
 fn reserve_strip(height: i32) {
     let Some(hwnd) = crate::watcher::hwnd() else { return };
-    let (m, _) = monitor();
+    let (m, work) = monitor();
+    if RESERVED.load(Ordering::SeqCst) && work.bottom == m.bottom - height {
+        return; // already ours: asking again has Explorer lay out every window again
+    }
     let mut abd = crate::watcher::appbar_data(hwnd);
     abd.uEdge = ABE_BOTTOM;
     abd.rc = RECT { left: m.left, right: m.right, top: m.bottom - height, bottom: m.bottom };
@@ -93,6 +96,9 @@ fn place(win: &WebviewWindow) {
     let width = (m.right - m.left) as f64 / scale;
     let h = (WIN_H * scale).round() as i32;
     let _ = win.set_size(LogicalSize::new(width, WIN_H));
+    if let Ok(hwnd) = win.hwnd() {
+        crate::pin::set(hwnd, m.left, m.bottom - h);
+    }
     let _ = win.set_position(PhysicalPosition::new(m.left, m.bottom - h));
 }
 
@@ -159,6 +165,9 @@ fn stop(app: &AppHandle) {
     unreserve();
     glass_stop();
     if let Some(w) = app.get_webview_window(LABEL) {
+        if let Ok(h) = w.hwnd() {
+            crate::pin::clear(h);
+        }
         let _ = w.destroy();
     }
     if crate::taskbar::is_hidden() {
@@ -302,7 +311,8 @@ pub fn wdock_slots(window: WebviewWindow, slots: Vec<(i64, [f64; 4])>) {
 
 /// Click on an app: focus its window, or minimize it if it already had focus.
 /// An app waiting on a message shows that message instead of minimizing.
-#[tauri::command]
+/// (Off the main thread: an app that isn't answering would hold up all of Wisp.)
+#[tauri::command(async)]
 pub fn wdock_activate(hwnd: i64) {
     let t = HWND(hwnd as *mut _);
     unsafe {

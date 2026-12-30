@@ -7,9 +7,11 @@ mod genie;
 mod glass;
 mod launcher;
 mod lively;
+mod log;
 mod media;
 mod notch;
 mod notes;
+mod pin;
 mod plugins;
 mod power;
 mod privacy;
@@ -181,6 +183,7 @@ pub fn run() {
             launcher::launcher_snap,
             wallpaper::wall_state,
             wallpaper::wall_current,
+            wallpaper::wall_paused,
             wallpaper::wall_set_options,
             wallpaper::wall_add,
             wallpaper::wall_open_folder,
@@ -194,6 +197,7 @@ pub fn run() {
         ])
         .setup(|app| {
             settings::init(app.handle());
+            log::add(concat!("Wisp ", env!("CARGO_PKG_VERSION"), " started, hands off while locked"));
             clipboard::init(app.handle());
             shelf::init(app.handle());
             media::init(app.handle());

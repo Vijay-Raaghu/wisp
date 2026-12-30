@@ -37,6 +37,11 @@ fn file() -> Option<PathBuf> {
     }
 }
 
+/// Where Wisp keeps its files.
+pub fn folder() -> Option<PathBuf> {
+    file()?.parent().map(Path::to_path_buf)
+}
+
 /// The last good copy, kept next to the file.
 fn backup(f: &Path) -> PathBuf {
     f.with_extension("json.bak")

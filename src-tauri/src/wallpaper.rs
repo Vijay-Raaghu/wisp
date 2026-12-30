@@ -247,14 +247,17 @@ pub fn ensure() {
     if !opts().lock().unwrap().enabled {
         return;
     }
-    if app.get_webview_window(LABEL).is_some_and(|w| in_place(&w)) || BUSY.swap(true, SeqCst) {
+    // Asleep or locked: the desktop is still being taken apart and put back.
+    // The watcher asks again once it has settled (settle in watcher.rs).
+    if asleep() || app.get_webview_window(LABEL).is_some_and(|w| in_place(&w)) || crate::watcher::locked_now() || BUSY.swap(true, SeqCst) {
         return;
     }
+    crate::log::add("live wallpaper lost its place, putting it back");
     // Off this thread: a fresh Explorer needs a few seconds to build its desktop.
     let app = app.clone();
     std::thread::spawn(move || {
         for _ in 0..15 {
-            if !opts().lock().unwrap().enabled || current_file().is_none() {
+            if !opts().lock().unwrap().enabled || current_file().is_none() || asleep() || crate::watcher::locked_now() {
                 break;
             }
             let ok = match app.get_webview_window(LABEL) {
@@ -274,6 +277,11 @@ pub fn ensure() {
         BUSY.store(false, SeqCst);
         let _ = app.emit("wall-status", ());
     });
+}
+
+fn asleep() -> bool {
+    let p = PAUSE.lock().unwrap();
+    p.display_off || p.locked
 }
 
 /// One click back to the normal wallpaper.
@@ -382,7 +390,23 @@ pub fn check_covered() {
     apply_pause();
 }
 
+/// After waking or unlocking: look again, and tell the player even if nothing
+/// seems to have changed, in case it missed the last message.
+pub fn recheck_pause() {
+    PAUSE.lock().unwrap().paused = None;
+    check_covered();
+}
+
 // ---------- commands ----------
+
+/// The player asks this once it's listening: a "pause" sent while its page was
+/// still loading went nowhere, and the video played on behind every window.
+#[tauri::command]
+pub fn wall_paused() -> bool {
+    let o = opts().lock().unwrap().clone();
+    let p = PAUSE.lock().unwrap();
+    reason(&p, &o).is_some()
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

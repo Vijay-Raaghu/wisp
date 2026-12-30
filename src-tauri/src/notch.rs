@@ -82,6 +82,9 @@ pub fn place(win: &WebviewWindow) {
     let w = (WIN_W * scale).round() as i32;
     let x = m.position().x + (m.size().width as i32 - w) / 2;
     let _ = win.set_size(LogicalSize::new(WIN_W, WIN_H));
+    if let Ok(h) = win.hwnd() {
+        crate::pin::set(h, x, m.position().y);
+    }
     let _ = win.set_position(PhysicalPosition::new(x, m.position().y));
     place_glass(win);
     place_hot(m.position().x + m.size().width as i32 / 2, m.position().y, scale);
@@ -709,8 +712,12 @@ unsafe extern "system" fn no_caption_proc(
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::{LPARAM, LRESULT};
     use windows::Win32::UI::Shell::DefSubclassProc;
-    use windows::Win32::UI::WindowsAndMessaging::{WM_NCACTIVATE, WM_NCPAINT};
+    use windows::Win32::UI::WindowsAndMessaging::{WM_NCACTIVATE, WM_NCPAINT, WM_WINDOWPOSCHANGING};
     match msg {
+        WM_WINDOWPOSCHANGING => unsafe {
+            crate::pin::hold(hwnd, lp);
+            DefSubclassProc(hwnd, msg, wp, lp)
+        },
         // lParam -1: change the active state without repainting the frame.
         WM_NCACTIVATE => unsafe { DefSubclassProc(hwnd, msg, wp, LPARAM(-1)) },
         WM_NCPAINT => LRESULT(0),

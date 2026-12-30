@@ -58,6 +58,14 @@ static FS_HOOK: AtomicIsize = AtomicIsize::new(0);
 static FS_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const TRAY_SETTLE_MS: u32 = 150;
+/// After waking, unlocking or a display change: put everything in place once
+/// Windows is done moving things (soon, and again for a slow wake).
+const WAKE_TIMER: usize = 8;
+const WAKE_MS: [u32; 2] = [700, 4000];
+static WAKE_STAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static DISPLAY_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How often in a row nothing had focus when checking for fullscreen.
+static NO_FRONT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const WM_DOCK_HOOKS: u32 = WM_APP + 4;
 const DOCK_TIMER: usize = 3;
 const DOCK_SETTLE_MS: u32 = 120;
@@ -232,40 +240,199 @@ fn check_fullscreen() {
     // (Not QUNS_BUSY: it's also reported on the lock screen and other
     // non-fullscreen states; the window check below covers fullscreen apps.)
     let busy = unsafe { SHQueryUserNotificationState() }.is_ok_and(|q| q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE);
-    if hwnd().is_none() {
-        return; // quitting
+    if hwnd().is_none() || locked() {
+        return; // quitting, or the lock screen is up
     }
-    let Some(fg) = front_app() else { return };
-    let full = busy || unsafe { really_fullscreen(fg) };
+    let fg = match front_app() {
+        // The lock screen, Alt+Tab, Start...: they fill the screen for a
+        // moment, but the app under them hasn't changed.
+        Front::Shell => return,
+        // Focus is moving and another event usually follows. When none does
+        // (after unlocking), look again a few times, then take it as "no app"
+        // instead of leaving the notch and the dock hidden.
+        Front::Moving if NO_FRONT.fetch_add(1, Ordering::SeqCst) < 4 => {
+            if let Some(h) = hwnd() {
+                unsafe { SetTimer(Some(h), FS_TIMER, 500, None) };
+            }
+            return;
+        }
+        Front::Moving | Front::None => None,
+        Front::App(h) => Some(h),
+    };
+    NO_FRONT.store(0, Ordering::SeqCst);
+    let full = busy || fg.is_some_and(|h| unsafe { really_fullscreen(h) });
     // The island also steps aside for a maximized window (Settings -> Notch),
     // or one whose close button it would cover, so everything along the top
     // edge is the app's. Like an auto-hidden taskbar, it comes back when the
     // mouse rests on the top edge (not in exclusive-fullscreen games).
-    let aside = notch::hide_over_maximized() && unsafe { front_maximized(fg) || caption_under_island(fg) };
+    let aside = notch::hide_over_maximized() && fg.is_some_and(|h| unsafe { front_maximized(h) || caption_under_island(h) });
     if FULL.swap(full, Ordering::SeqCst) != full {
+        crate::log::add(&if full {
+            format!("fullscreen: {}, hiding the notch and dock", fg.map(describe).unwrap_or_else(|| "a game or presentation".into()))
+        } else {
+            "fullscreen ended".into()
+        });
         crate::wdock::set_visible(!full);
     }
     if let Some(win) = notch_window() {
+        if !full && notch::notch_away() != aside {
+            crate::log::add(&match fg {
+                Some(h) if aside => format!("notch steps aside for {} ({})", describe(h), if unsafe { front_maximized(h) } { "maximized" } else { "its buttons" }),
+                _ => "notch is back".into(),
+            });
+        }
         notch::set_hidden(&win, full || aside, !busy);
     }
 }
 
 /// The front app's window. While one of Wisp's own windows has focus (the
 /// notch slid in over a fullscreen app, Settings) it's the app behind it.
-fn front_app() -> Option<HWND> {
+fn front_app() -> Front {
     unsafe {
         let fg = GetForegroundWindow();
         if fg.is_invalid() {
-            return None; // focus is moving: another event follows
+            return Front::Moving;
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(fg, Some(&mut pid));
         if pid != std::process::id() {
-            return Some(fg);
+            return if shell_surface(fg) { Front::Shell } else { Front::App(fg) };
         }
         let prev = HWND(PREV_FOREGROUND.load(Ordering::SeqCst) as _);
-        (IsWindow(Some(prev)).as_bool() && !IsIconic(prev).as_bool()).then_some(prev)
+        if IsWindow(Some(prev)).as_bool() && IsWindowVisible(prev).as_bool() && !IsIconic(prev).as_bool() && !shell_surface(prev) {
+            Front::App(prev)
+        } else {
+            Front::None
+        }
     }
+}
+
+enum Front {
+    App(HWND),
+    /// Windows' own screen-sized layer, in front for a moment.
+    Shell,
+    /// Nothing has focus right now.
+    Moving,
+    /// One of Wisp's windows, with no app behind it.
+    None,
+}
+
+/// Alt+Tab, Task View, Start, Search, the notification center and the lock
+/// screen: screen-sized windows without a title bar, just like a fullscreen
+/// app, but they're Windows itself.
+fn shell_surface(h: HWND) -> bool {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
+    is_shell_surface(&String::from_utf16_lossy(&buf[..n]), &crate::launcher::exe_of(h))
+}
+
+fn is_shell_surface(class: &str, exe: &str) -> bool {
+    let file = exe.rsplit('\\').next().unwrap_or("").to_ascii_lowercase();
+    match class {
+        "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging" => file == "explorer.exe",
+        _ => matches!(
+            file.as_str(),
+            "lockapp.exe" | "logonui.exe" | "startmenuexperiencehost.exe" | "searchhost.exe" | "searchapp.exe" | "shellexperiencehost.exe" | "textinputhost.exe"
+        ),
+    }
+}
+
+/// For the log: which app, never its title.
+fn describe(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
+    let exe = crate::launcher::exe_of(h);
+    format!("{} [{}]", exe.rsplit('\\').next().unwrap_or("?"), String::from_utf16_lossy(&buf[..n]))
+}
+
+/// When the PC was locked (GetTickCount64), 0 while it's unlocked.
+static LOCKED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static UNLOCKED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// While the lock screen is up Wisp keeps its hands off: it moves, shows and
+/// focuses nothing, and catches up after unlocking.
+pub fn locked() -> bool {
+    let at = LOCKED_AT.load(Ordering::SeqCst);
+    if at == 0 {
+        return false;
+    }
+    // In case the "unlocked" message never came: ask Windows, but not in the
+    // first seconds, when its answer can still be the old one.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    if now.saturating_sub(at) > 5000 && session_locked() == Some(false) {
+        crate::log::add("unlocked (without a message)");
+        unlocked();
+        return false;
+    }
+    true
+}
+
+/// locked(), but also asks Windows: after waking, the "locked" message can be
+/// late or missing. For the few places about to touch the desktop.
+pub fn locked_now() -> bool {
+    if locked() {
+        return true;
+    }
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    // Just unlocked: that message is newer than what Windows may still answer.
+    if now.saturating_sub(UNLOCKED_AT.load(Ordering::SeqCst)) < 10_000 || session_locked() != Some(true) {
+        return false;
+    }
+    crate::log::add("locked (without a message)");
+    LOCKED_AT.store(now.max(1), Ordering::SeqCst);
+    crate::wallpaper::set_locked(true);
+    true
+}
+
+fn unlocked() {
+    LOCKED_AT.store(0, Ordering::SeqCst);
+    UNLOCKED_AT.store(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }, Ordering::SeqCst);
+    crate::wallpaper::set_locked(false);
+    settle_soon();
+}
+
+fn session_locked() -> Option<bool> {
+    use windows::Win32::System::RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTS_SESSIONSTATE_UNLOCK};
+    unsafe {
+        let mut buf = windows::core::PWSTR::null();
+        let mut len = 0u32;
+        WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buf, &mut len).ok()?;
+        let flags = (len as usize >= size_of::<WTSINFOEXW>()).then(|| {
+            let info = std::ptr::read_unaligned(buf.0 as *const WTSINFOEXW);
+            info.Data.WTSInfoExLevel1.SessionFlags as u32
+        });
+        WTSFreeMemory(buf.0 as *mut c_void);
+        match flags? {
+            f if f == WTS_SESSIONSTATE_LOCK as u32 => Some(true),
+            f if f == WTS_SESSIONSTATE_UNLOCK as u32 => Some(false),
+            _ => None,
+        }
+    }
+}
+
+/// The PC woke up, was unlocked or the display changed.
+fn settle_soon() {
+    if locked() {
+        return; // unlocking asks again
+    }
+    WAKE_STAGE.store(0, Ordering::SeqCst);
+    if let Some(h) = hwnd() {
+        unsafe { SetTimer(Some(h), WAKE_TIMER, WAKE_MS[0], None) };
+    }
+}
+
+/// Everything back in its place. Cheap when it already is.
+fn settle(stage: usize) {
+    if let Some(win) = notch_window() {
+        notch::place(&win);
+    }
+    crate::wdock::reposition();
+    crate::wdock::windows_changed();
+    crate::wallpaper::ensure();
+    crate::wallpaper::recheck_pause();
+    NO_FRONT.store(0, Ordering::SeqCst);
+    check_fullscreen();
+    crate::log::add(&format!("settled after waking or a display change ({})", stage + 1));
 }
 
 /// The island would sit on this window's minimize / maximize / close buttons
@@ -485,7 +652,7 @@ unsafe extern "system" fn on_dock_change(
     _thread: u32,
     _time: u32,
 ) {
-    if id_object != OBJID_WINDOW.0 || id_child != 0 {
+    if id_object != OBJID_WINDOW.0 || id_child != 0 || locked() {
         return;
     }
     if event == EVENT_SYSTEM_MINIMIZESTART {
@@ -568,20 +735,38 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_APPBAR if wp.0 as u32 == ABN_POSCHANGED => {
-            crate::wdock::reposition();
+            if !locked() {
+                crate::wdock::reposition();
+            }
             LRESULT(0)
         }
         WM_SETTINGCHANGE if wp.0 as u32 == SPI_SETDESKWALLPAPER.0 => {
             crate::theme::refresh_from_windows(); // "Match wallpaper" themes
             LRESULT(0)
         }
+        WM_DISPLAYCHANGE if locked() => LRESULT(0),
         WM_DISPLAYCHANGE => {
             if let Some(win) = notch_window() {
                 notch::place(&win);
             }
             crate::wdock::reposition();
-            crate::wallpaper::ensure();
-            recheck_fullscreen();
+            crate::log::add("display changed");
+            settle_soon(); // several come in a row: the rest once they stop
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == WAKE_TIMER => {
+            let stage = WAKE_STAGE.fetch_add(1, Ordering::SeqCst);
+            match WAKE_MS.get(stage + 1) {
+                Some(&ms) => unsafe {
+                    SetTimer(Some(hwnd), WAKE_TIMER, ms, None);
+                },
+                None => {
+                    let _ = unsafe { KillTimer(Some(hwnd), WAKE_TIMER) };
+                }
+            }
+            if !locked_now() {
+                settle(stage);
+            }
             LRESULT(0)
         }
         WM_TASKBAR_MSG => {
@@ -610,6 +795,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         crate::launcher::WM_SET_HOTKEY => {
             LRESULT(crate::launcher::swap_hotkey(hwnd, wp.0 as u32, lp.0 as u32) as isize)
         }
+        // Never take the keyboard from the lock screen.
+        WM_HOTKEY if locked() => LRESULT(0),
         WM_HOTKEY if wp.0 as i32 == crate::voice::HOTKEY_ID => {
             crate::voice::press(hwnd);
             LRESULT(0)
@@ -663,7 +850,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // Charger changed, or the PC woke up (the battery and clock moved on).
             power_changed();
             if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC {
-                crate::wallpaper::ensure();
+                crate::log::add("woke up");
+                settle_soon();
             }
             LRESULT(1)
         }
@@ -676,6 +864,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 power_changed();
             } else if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
                 crate::wallpaper::set_display_off(value == 0);
+                // Modern Standby laptops "sleep" by turning the display off,
+                // many times a day, often without any other wake-up event.
+                if DISPLAY_OFF.swap(value == 0, Ordering::SeqCst) && value != 0 {
+                    crate::log::add("display back on");
+                    settle_soon();
+                }
             } else if s.PowerSetting == GUID_VIDEO_BRIGHTNESS {
                 // Sent once right after registering too: skip that first one.
                 static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -687,10 +881,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_WTSSESSION_CHANGE => {
             match wp.0 as u32 {
-                WTS_SESSION_LOCK => crate::wallpaper::set_locked(true),
+                WTS_SESSION_LOCK => {
+                    LOCKED_AT.store(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }.max(1), Ordering::SeqCst);
+                    let _ = unsafe { KillTimer(Some(hwnd), WAKE_TIMER) };
+                    crate::log::add("locked");
+                    crate::wallpaper::set_locked(true);
+                }
                 WTS_SESSION_UNLOCK => {
-                    crate::wallpaper::set_locked(false);
-                    crate::wallpaper::ensure();
+                    crate::log::add("unlocked");
+                    unlocked();
                     power_changed();
                     crate::lively::unlocked();
                 }
@@ -769,5 +968,39 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hands_off_while_locked() {
+        use windows::Win32::System::SystemInformation::GetTickCount64;
+        assert!(!locked());
+        let now = unsafe { GetTickCount64() };
+        LOCKED_AT.store(now, Ordering::SeqCst);
+        assert!(locked(), "just locked");
+        // Long ago: Windows' own answer decides, so a lost message can't
+        // leave Wisp waiting forever.
+        assert!(session_locked().is_some(), "Windows tells whether it's locked");
+        LOCKED_AT.store(now.saturating_sub(60_000).max(1), Ordering::SeqCst);
+        assert_eq!(locked(), session_locked().unwrap());
+        LOCKED_AT.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn windows_own_screens_are_not_fullscreen_apps() {
+        let explorer = r"C:\Windows\explorer.exe";
+        assert!(is_shell_surface("XamlExplorerHostIslandWindow", explorer)); // Alt+Tab, Task View
+        assert!(is_shell_surface("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\Microsoft.LockApp_cw5n1h2txyewy\LockApp.exe"));
+        assert!(is_shell_surface("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\X\StartMenuExperienceHost.exe"));
+        // Folders (F11 works there), browsers, games and store apps still count.
+        assert!(!is_shell_surface("CabinetWClass", explorer));
+        assert!(!is_shell_surface("Progman", explorer));
+        assert!(!is_shell_surface("Chrome_WidgetWin_1", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        assert!(!is_shell_surface("ApplicationFrameWindow", r"C:\Windows\System32\ApplicationFrameHost.exe"));
+        assert!(!is_shell_surface("XamlExplorerHostIslandWindow", r"C:\Games\game.exe"));
     }
 }

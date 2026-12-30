@@ -376,6 +376,19 @@ Added (what competing apps have that Wisp didn't):
 - [x] Settings and Welcome were left out of the dock with the notch, launcher and dock windows. They now show with Wisp's icon, count as in front, and minimize like any app. A pinned Wisp opens Settings. Tested in the installed 0.2.6 with real clicks on Settings: 6 of 6 (focus, minimize, restore, over another app, open from the pin).
 - [x] A minimized Settings kept playing the GIFs in the wallpaper library: 0.59 % CPU for all of Wisp. Its page now rests while minimized: 0.08 % (12 s, installed 0.2.6, Settings minimized, mouse off the dock), and it's drawn right when it comes back.
 
+### 0.2.7: waking from sleep, wrongly hidden notch, getting stuck (2026-12-30)
+Reported: laggy or stuck after sleep, dock missing for a while or sitting a little too high, notch hidden with nothing fullscreen. The laptop uses Modern Standby (display off/on many times a day).
+- [x] Dock 74 px too high: exactly its own reserved strip. Windows moves windows back into the work area. The dock and notch now hold their place (pin.rs, WM_WINDOWPOSCHANGING). Unit test.
+- [x] The lock screen, Alt+Tab, Task View and Start count as Windows itself, not as a fullscreen app. When nothing has focus after unlocking, the notch and dock come back instead of staying hidden. Unit test.
+- [x] After waking, unlocking or a display change: one settling pass at 0.7 s and one at 4.7 s, instead of re-attaching the wallpaper at once while Explorer is still busy. The reserved strip isn't asked for again when it's already there.
+- [ ] A failed minimize animation no longer leaves a picture on screen or the window minimized. Clicking an app that isn't answering no longer holds up Wisp.
+- [ ] **Lock screen froze after waking (2026-12-30 16:20), forced shutdown, first 0.2.7 build.** Cause not proven. The PC itself was alive (wisp.log was still being written at 16:21:21), the settling pass ran while the lock screen was up. Rule from now on: while locked, Wisp moves, shows and focuses nothing (no settling, no wallpaper re-attach, no Alt+Space); it catches up after unlocking. Unit test. (The code 141 graphics reports in the event log are all from 18-24 Nov, before Wisp. A forced shutdown on 17 Dec also came within 2 minutes of waking.)
+- [x] Live wallpaper kept decoding behind a maximized window (measured after a wake: 1.15 % CPU, video decoder 6.6 %). A pause sent while the page was loading was lost. The page now asks once it listens, and Wisp repeats the state after waking. Final build (20:40, not slept yet): video decoder 0 %; Wisp 0.16-0.63 % CPU over three 12 s samples, 311 MB private, while an Intel graphics installer was running.
+- First lock test of the hands-off build (16:35): 2 locks, the second with a real hibernate and wake. Nothing touched while locked, no freeze.
+- wisp.log next to the settings notes wake-ups, hides and pushed windows (app names only, 64 KB, stays on the PC).
+- Real sleep on the final build (20:43 hibernated, 20:47 woke, unlocked 8 s later): no freeze, nothing touched while locked, wallpaper back in 0.3 s, notch in 0.7 s, dock at 0,780,1920,1080. After it: Wisp 0.04-0.14 % CPU, 347 MB private, video decoder 0 % (covered).
+- Still open: the freeze stays unticked until a few days of normal use without one, and the failed-animation/hung-app fix hasn't been seen in real use.
+
 ## Performance rules
 
 - Event-driven over polling. Timers only run while a feature is visible or active.

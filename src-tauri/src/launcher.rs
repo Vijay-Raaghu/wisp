@@ -715,7 +715,7 @@ pub fn launcher_windows() -> Vec<Win> {
     out
 }
 
-#[tauri::command]
+#[tauri::command(async)] // an app that isn't answering would hold up all of Wisp
 pub fn launcher_focus_window(window: WebviewWindow, hwnd: i64) {
     let target = HWND(hwnd as *mut c_void);
     unsafe {

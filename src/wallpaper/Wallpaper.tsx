@@ -30,6 +30,8 @@ export default function Wallpaper() {
     load();
     const un1 = listen("wall-config", load);
     const un2 = listen<boolean>("wall-pause", (e) => setPaused(e.payload));
+    // Asked only once listening, so no pause can fall in between.
+    un2.then(() => invoke<boolean>("wall_paused").then(setPaused));
     return () => {
       un1.then((f) => f());
       un2.then((f) => f());

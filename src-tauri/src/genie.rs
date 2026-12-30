@@ -338,7 +338,7 @@ struct Flight {
     hwnd: isize,
     thumbnail: Option<isize>,
     _strips: Vec<SpriteVisual>,
-    _drive: CompositionPropertySet,
+    _drive: Option<CompositionPropertySet>,
 }
 
 struct State {
@@ -449,7 +449,11 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             let req = unsafe { Box::from_raw(lp.0 as *mut Request) };
             STATE.with_borrow_mut(|s| {
                 if let Some(s) = s {
-                    let _ = fly(s, *req);
+                    if let Err(e) = fly(s, *req) {
+                        // Never leave the picture on screen or the window minimized.
+                        crate::log::add(&format!("minimize animation failed: {e}"));
+                        end_flight(s);
+                    }
                 }
             });
             LRESULT(0)
@@ -548,6 +552,8 @@ fn fly(s: &mut State, req: Request) -> windows::core::Result<()> {
             shown = intersect(req.frame, m);
         }
     }
+    // Known from here on, so end_flight() can finish the job if a step below fails.
+    s.flight = Some(Flight { kind: req.kind, hwnd: req.hwnd, thumbnail, _strips: Vec::new(), _drive: None });
     let reverse = matches!(req.kind, Kind::Restore);
     let window = local(shown, m);
     let slot = local(req.slot, m);
@@ -560,7 +566,7 @@ fn fly(s: &mut State, req: Request) -> windows::core::Result<()> {
     gfx.root.SetClip(&gfx.compositor.CreateInsetClipWithInsets(0.0, 0.0, 0.0, below)?)?;
     cover(s, m, true);
     launch(gfx, &drive, window, slot, reverse, seconds)?;
-    s.flight = Some(Flight { kind: req.kind, hwnd: req.hwnd, thumbnail, _strips: strips, _drive: drive });
+    s.flight = Some(Flight { kind: req.kind, hwnd: req.hwnd, thumbnail, _strips: strips, _drive: Some(drive) });
     unsafe {
         // The stand-in leaves once the strips are surely on screen (two frames).
         if thumbnail.is_some() {
@@ -606,6 +612,10 @@ fn on_timer(s: &mut State, id: usize) {
 
 fn finish_restore(h: HWND) {
     unsafe {
+        if IsHungAppWindow(h).as_bool() {
+            let _ = ShowWindowAsync(h, SW_RESTORE); // when it answers again; don't wait for it here
+            return;
+        }
         let _ = ShowWindow(h, SW_RESTORE);
         crate::launcher::bring_forward(h);
     }
